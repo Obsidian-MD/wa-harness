@@ -21,10 +21,14 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # The runner ships the SDK; the action only puts sdkmanager on PATH. Its default package list
+      # includes "tools", which current sdkmanager no longer has.
       - uses: android-actions/setup-android@v3
+        with:
+          packages: ""
 
       - name: Install NDK
-        run: sdkmanager "ndk;29.0.14206865" "cmake;3.22.1"
+        run: yes | sdkmanager "ndk;29.0.14206865" "cmake;3.22.1" > /dev/null
 
       - name: Decode keystore
         env:
