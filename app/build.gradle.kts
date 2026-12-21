@@ -6,8 +6,8 @@ plugins {
 val clone = providers.gradleProperty("clone").orNull
 require(clone == null || clone.matches(Regex("[a-z0-9]+"))) { "-Pclone must be lowercase letters or digits" }
 
-// Version from git: versionCode is the commit count, versionName is 0.<count>.0+<hash>, +dirty when
-// the tree has uncommitted changes. Falls back to a dev version outside a git checkout.
+// Version from git: versionCode is the commit count. versionName is the latest vX.Y.Z tag: exactly
+// X.Y.Z on the tagged commit, X.Y.Z-dev.<commits since tag>+<hash> after it, -dirty with local changes.
 fun git(vararg args: String): String? = try {
     val p = ProcessBuilder(listOf("git") + args).directory(rootDir).redirectErrorStream(true).start()
     val out = p.inputStream.bufferedReader().readText().trim()
@@ -19,7 +19,13 @@ fun git(vararg args: String): String? = try {
 val commitCount = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
 val shortHash = git("rev-parse", "--short", "HEAD") ?: "dev"
 val dirty = git("status", "--porcelain") != null
-val harnessVersionName = "0.$commitCount.0+$shortHash" + if (dirty) "-dirty" else ""
+val describe = git("describe", "--tags", "--match", "v[0-9]*", "--long")
+    ?.let { Regex("""v(\d+\.\d+\.\d+)-(\d+)-g\w+""").matchEntire(it) }
+val harnessVersionName = when {
+    describe == null -> "0.0.0-dev.$commitCount+$shortHash"
+    describe.groupValues[2] == "0" -> describe.groupValues[1]
+    else -> "${describe.groupValues[1]}-dev.${describe.groupValues[2]}+$shortHash"
+} + if (dirty) "-dirty" else ""
 
 android {
     namespace = "com.wa.harness"
