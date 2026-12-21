@@ -6,7 +6,9 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -17,130 +19,149 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 
-/** Builds a side-by-side copy of the harness and hands it to the system installer. */
+/** Builds, updates and removes the side-by-side copies, and hands APKs to the system installer one at a time. */
 public final class WaCloneSettingsSection {
     private static final String TAG = "WaClone";
     private static final String ACTION_INSTALL_STATUS = "com.wa.harness.clone.INSTALL_STATUS";
     private static final String EXTRA_APK = "apk";
     private static boolean receiverRegistered;
-    private static final java.util.ArrayDeque<Runnable> queue = new java.util.ArrayDeque<>();
+    private static final ArrayDeque<Runnable> queue = new ArrayDeque<>();
+    private static boolean busy;
 
     private WaCloneSettingsSection() {
     }
 
-    /** Builds the next copy and hands it to the system installer; progress goes to status on the UI thread. */
-    public static void start(Activity activity, Consumer<String> status) {
+    static Context appContext(Activity activity) {
         Context host = com.wa.harness.WaRuntime.get().getHostContext();
-        Context app = host != null ? host.getApplicationContext() : activity.getApplicationContext();
-        if (!app.getPackageManager().canRequestPackageInstalls()) {
-            status.accept("Permita que o harness instale apps e toque em \"Criar cópia\" de novo.");
-            activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + app.getOpPackageName())));
-            return;
-        }
+        return host != null ? host.getApplicationContext() : activity.getApplicationContext();
+    }
+
+    /** False after sending the user to the "install unknown apps" screen. */
+    public static boolean canInstall(Activity activity, Consumer<String> status, String retry) {
+        Context app = appContext(activity);
+        if (app.getPackageManager().canRequestPackageInstalls()) return true;
+        status.accept("Permita que o harness instale apps e toque em \"" + retry + "\" de novo.");
+        activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + app.getOpPackageName())));
+        return false;
+    }
+
+    /** Builds a new copy with the given name and icon and hands it to the system installer. */
+    public static void create(Activity activity, String name, int icon, Consumer<String> status) {
+        if (!canInstall(activity, status, "Criar cópia")) return;
+        Context app = appContext(activity);
         int n = WaApkCloner.nextCloneNumber(app);
-        String label = WaApkCloner.labelFor(n);
-        status.accept("Gerando " + label + "...");
-        new Thread(() -> {
-            File apk = new File(app.getCacheDir(), "clone-" + n + ".apk");
-            try {
-                WaApkCloner.build(app, n, apk);
-                install(app, n, apk);
-                activity.runOnUiThread(() -> status.accept(label + " gerado. Confirme a instalação."));
-            } catch (Throwable t) {
-                Log.e(TAG, "clone failed", t);
-                apk.delete();
-                activity.runOnUiThread(() -> status.accept("Falha ao gerar " + label + ": " + t.getMessage()));
-            }
-        }, "wa-clone").start();
+        enqueue(activity, app, new WaCloneInfo(n, name, icon, System.currentTimeMillis(), selfVersion(app)),
+                status, "Confirme a instalação.");
     }
 
-    /** Installed copies, by number. shortcut: scans c2..c20, raise it if anyone ever makes more copies. */
-    public static java.util.List<Integer> installed(Context context) {
-        java.util.List<Integer> out = new java.util.ArrayList<>();
-        for (int n = 2; n <= 20; n++) if (info(context, n) != null) out.add(n);
-        return out;
+    /** Rebuilds copy N from the running harness; null name or icon 0 keeps the current one. */
+    public static void rebuild(Activity activity, int n, String name, int icon, Consumer<String> status) {
+        if (!canInstall(activity, status, "Atualizar")) return;
+        Context app = appContext(activity);
+        WaCloneInfo old = WaCloneInfo.of(app, n);
+        WaCloneInfo info = new WaCloneInfo(n, name != null ? name : old.name, icon > 0 ? icon : old.icon,
+                old.created > 0 ? old.created : System.currentTimeMillis(), selfVersion(app));
+        enqueue(activity, app, info, status, "Confirme a atualização.");
     }
 
-    /** A copy is outdated when it was installed before the running harness was last updated. */
-    public static boolean outdated(Context context, int n) {
-        android.content.pm.PackageInfo copy = info(context, n);
-        android.content.pm.PackageInfo self = info(context, context.getOpPackageName());
-        return copy != null && self != null && copy.lastUpdateTime < self.lastUpdateTime;
-    }
-
-    private static android.content.pm.PackageInfo info(Context context, int n) {
-        return info(context, WaApkCloner.packageFor(n));
-    }
-
-    private static android.content.pm.PackageInfo info(Context context, String pkg) {
-        try {
-            return context.getPackageManager().getPackageInfo(pkg, 0);
-        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
-            return null;
-        }
-    }
-
-    /**
-     * Rebuilds every installed copy from the running APK and installs it over the old one, one at a time.
-     * Same package and same device key, so Android treats it as an update and the copy keeps its data.
-     */
+    /** Rebuilds every installed copy, one at a time; each keeps its package, data, name and icon. */
     public static void updateAll(Activity activity, Consumer<String> status) {
-        Context host = com.wa.harness.WaRuntime.get().getHostContext();
-        Context app = host != null ? host.getApplicationContext() : activity.getApplicationContext();
-        if (!app.getPackageManager().canRequestPackageInstalls()) {
-            status.accept("Permita que o harness instale apps e toque em \"Atualizar cópias\" de novo.");
-            activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + app.getOpPackageName())));
-            return;
-        }
-        java.util.List<Integer> copies = installed(app);
+        List<Integer> copies = installed(appContext(activity));
         if (copies.isEmpty()) {
             status.accept("Nenhuma cópia instalada.");
             return;
         }
+        if (!canInstall(activity, status, "Atualizar cópias")) return;
+        Context app = appContext(activity);
+        int skipped = 0;
+        for (int n : copies) {
+            if (WaApkCloner.signedHere(app, n)) rebuild(activity, n, null, 0, status);
+            else skipped++;
+        }
+        if (skipped > 0 && skipped == copies.size()) {
+            status.accept("Nenhuma cópia pode ser atualizada: todas foram assinadas por uma instalação anterior.");
+        }
+    }
+
+    /** Opens the system uninstall confirmation for copy N; Android asks before removing it. */
+    public static void uninstall(Activity activity, int n) {
+        activity.startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + WaApkCloner.packageFor(n))));
+    }
+
+    /** Installed copies, by number. shortcut: scans c2..c20, raise it if anyone ever makes more copies. */
+    public static List<Integer> installed(Context context) {
+        List<Integer> out = new ArrayList<>();
+        for (int n = 2; n <= 20; n++) if (packageInfo(context, WaApkCloner.packageFor(n)) != null) out.add(n);
+        return out;
+    }
+
+    /** A copy is outdated when it was built from an older harness than the running one. */
+    public static boolean outdated(Context context, int n) {
+        PackageInfo copy = packageInfo(context, WaApkCloner.packageFor(n));
+        PackageInfo self = packageInfo(context, context.getOpPackageName());
+        return copy != null && self != null && copy.getLongVersionCode() < self.getLongVersionCode();
+    }
+
+    public static PackageInfo packageInfo(Context context, String pkg) {
+        try {
+            return context.getPackageManager().getPackageInfo(pkg, 0);
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
+        }
+    }
+
+    static String selfVersion(Context app) {
+        PackageInfo self = packageInfo(app, app.getOpPackageName());
+        return self != null ? self.versionName : "";
+    }
+
+    private static void enqueue(Activity activity, Context app, WaCloneInfo info, Consumer<String> status, String done) {
         synchronized (queue) {
-            if (!queue.isEmpty()) {
-                status.accept("Atualização já em andamento.");
-                return;
-            }
-            for (int n : copies) {
-                String label = WaApkCloner.labelFor(n);
-                queue.add(() -> {
-                    activity.runOnUiThread(() -> status.accept("Gerando " + label + "..."));
-                    File apk = new File(app.getCacheDir(), "clone-" + n + ".apk");
-                    try {
-                        WaApkCloner.build(app, n, apk);
-                        install(app, n, apk);
-                        activity.runOnUiThread(() -> status.accept(label + " gerado. Confirme a atualização."));
-                    } catch (Throwable t) {
-                        Log.e(TAG, "clone update failed", t);
-                        apk.delete();
-                        activity.runOnUiThread(() -> status.accept("Falha ao gerar " + label + ": " + t.getMessage()));
-                        next();
-                    }
-                });
-            }
+            queue.add(() -> {
+                activity.runOnUiThread(() -> status.accept("Gerando " + info.name + "..."));
+                File apk = new File(app.getCacheDir(), "clone-" + info.number + ".apk");
+                try {
+                    WaApkCloner.build(app, info, apk);
+                    install(app, WaApkCloner.packageFor(info.number), apk);
+                    activity.runOnUiThread(() -> status.accept(info.name + " gerado. " + done));
+                } catch (Throwable t) {
+                    Log.e(TAG, "clone failed", t);
+                    apk.delete();
+                    activity.runOnUiThread(() -> status.accept("Falha ao gerar " + info.name + ": " + t.getMessage()));
+                    next();
+                }
+            });
+            if (busy) return;
+            busy = true;
         }
         next();
     }
 
-    /** Runs the next queued copy once the installer reports the previous one. */
+    /** Runs the next queued job; called again when the installer reports the previous one. */
     private static void next() {
         Runnable job;
         synchronized (queue) {
             job = queue.poll();
+            if (job == null) {
+                busy = false;
+                return;
+            }
         }
-        if (job != null) new Thread(job, "wa-clone").start();
+        new Thread(job, "wa-clone").start();
     }
 
-    private static void install(Context app, int n, File apk) throws Exception {
+    /** Hands an APK to the system installer; the status receiver deletes it and runs the next queued job. */
+    public static void install(Context app, String pkg, File apk) throws Exception {
         registerReceiver(app);
         PackageInstaller installer = app.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-        params.setAppPackageName(WaApkCloner.packageFor(n));
+        params.setAppPackageName(pkg);
         params.setSize(apk.length());
         int id = installer.createSession(params);
         try (PackageInstaller.Session session = installer.openSession(id)) {
@@ -173,7 +194,7 @@ public final class WaCloneSettingsSection {
                 if (apk != null) new File(apk).delete();
                 String pkg = intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME);
                 String text = code == PackageInstaller.STATUS_SUCCESS
-                        ? "Cópia instalada: " + pkg
+                        ? "Instalado: " + pkg
                         : "Instalação não concluída: " + intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
                 Toast.makeText(context, text, Toast.LENGTH_LONG).show();
                 next();

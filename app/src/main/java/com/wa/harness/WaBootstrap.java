@@ -170,6 +170,7 @@ public final class WaBootstrap {
                     rt.getAssetLoader().getBaseResources(),
                     sink);
             com.wa.harness.mods.WaModLoader.get().init(hostContext);
+            com.wa.harness.clone.WaStatus.onBoot(hostContext, rt.getSandboxRoot());
             ensureLongConnectMode(hostContext, sink);
 
             boolean atmsOk = WaActivityManagerProxy.install(hostContext.getPackageName(), sink);

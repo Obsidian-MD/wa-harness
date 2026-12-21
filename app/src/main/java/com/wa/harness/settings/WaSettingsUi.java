@@ -118,6 +118,10 @@ public final class WaSettingsUi {
 
     /** The process Resources carry WhatsApp's APK on top (ids clash at 0x7f), so icons come from a private AssetManager. */
     public Drawable icon(String name) {
+        return drawable("ic_hs_" + name);
+    }
+
+    public Drawable drawable(String resName) {
         try {
             if (ownRes == null) {
                 Context host = WaRuntime.get().getHostContext();
@@ -129,10 +133,10 @@ public final class WaSettingsUi {
                 Resources base = ctx.getResources();
                 ownRes = new Resources(am, base.getDisplayMetrics(), base.getConfiguration());
             }
-            int id = com.wa.harness.R.drawable.class.getField("ic_hs_" + name).getInt(null);
+            int id = com.wa.harness.R.drawable.class.getField(resName).getInt(null);
             return ownRes.getDrawable(id, null).mutate();
         } catch (Exception e) {
-            android.util.Log.w("WaSettingsUi", "icon " + name, e);
+            android.util.Log.w("WaSettingsUi", "drawable " + resName, e);
             return new ColorDrawable(Color.TRANSPARENT);
         }
     }
@@ -143,6 +147,7 @@ public final class WaSettingsUi {
         private final TextView labelView;
         private final FrameLayout end;
         private boolean danger;
+        private boolean picture;
 
         Row(String icon, CharSequence label) {
             view = new LinearLayout(ctx);
@@ -172,7 +177,23 @@ public final class WaSettingsUi {
         }
 
         public Row state(boolean on) {
+            if (picture) return this;
             iconView.setImageTintList(ColorStateList.valueOf(danger ? p.danger : on ? p.on : p.muted));
+            return this;
+        }
+
+        /** A full-color picture (launcher icon) in place of the tinted symbol. */
+        public Row picture(Drawable d) {
+            iconView.setImageTintList(null);
+            iconView.setImageDrawable(d);
+            iconView.setClipToOutline(true);
+            iconView.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override
+                public void getOutline(View v, android.graphics.Outline o) {
+                    o.setOval(0, 0, v.getWidth(), v.getHeight());
+                }
+            });
+            picture = true;
             return this;
         }
 
@@ -190,12 +211,24 @@ public final class WaSettingsUi {
             return this;
         }
 
+        /** Trailing chevron; a value set before it stays to its left. */
         public Row chevron() {
             ImageView iv = new ImageView(ctx);
             iv.setImageDrawable(icon("chevron"));
             iv.setImageTintList(ColorStateList.valueOf(p.muted));
+            View value = end.getChildCount() > 0 && end.getChildAt(0) instanceof TextView ? end.getChildAt(0) : null;
             end.removeAllViews();
-            end.addView(iv, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.END | Gravity.CENTER_VERTICAL));
+            if (value == null) {
+                end.addView(iv, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.END | Gravity.CENTER_VERTICAL));
+                return this;
+            }
+            LinearLayout pair = new LinearLayout(ctx);
+            pair.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            vlp.rightMargin = dp(8);
+            pair.addView(value, vlp);
+            pair.addView(iv, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            end.addView(pair, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL));
             return this;
         }
 

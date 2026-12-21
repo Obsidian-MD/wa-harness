@@ -253,8 +253,19 @@ public final class WaModLoader {
             if (!mf.isFile()) throw new Exception("Pacote sem manifest.json");
             ModManifest m = ModManifest.parse(ModZip.readUtf8(mf), "mod_" + System.currentTimeMillis());
             File targetDir = new File(m.isPack() ? WaStorage.packsDir(host) : WaStorage.modsDir(host), ModZip.sanitizeSlug(m.id));
+            // An update replaces the code but keeps the mod's data/; the running instance stops first.
+            if (live.containsKey(m.id)) disableInternal(m.id);
+            clearState(m.id);
+            File data = new File(targetDir, "data");
+            File savedData = new File(targetDir.getParentFile(), "." + m.id + "_data");
+            ModZip.deleteRecursive(savedData);
+            if (data.isDirectory()) ModZip.copyRecursive(data, savedData);
             ModZip.deleteRecursive(targetDir);
             ModZip.copyRecursive(root, targetDir);
+            if (savedData.isDirectory()) {
+                ModZip.copyRecursive(savedData, new File(targetDir, "data"));
+                ModZip.deleteRecursive(savedData);
+            }
             Item item = new Item(m, targetDir, false);
             // The user chose this file, so enable it (recording its dex hash). Hand-copied folders stay off.
             setEnabled(item, true);
@@ -319,7 +330,8 @@ public final class WaModLoader {
                 boolean fresh = !installedMf.isFile();
                 boolean newer = !fresh && isNewer(m.version, readVersion(installedMf));
                 // Also update when the bundled dex differs from the installed one (same version, new build).
-                boolean changed = !fresh && !newer && dexDiffers(new File(rootDir, "classes.dex"), new File(target, "classes.dex"));
+                boolean same = !fresh && !newer && !isNewer(readVersion(installedMf), m.version);
+                boolean changed = same && dexDiffers(new File(rootDir, "classes.dex"), new File(target, "classes.dex"));
                 if (fresh || newer || changed) {
                     // Preserve the mod's data/ across install, including the folder the migration
                     // pre-seeded before the mod itself first arrived (fresh install over migrated data).

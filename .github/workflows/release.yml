@@ -49,8 +49,10 @@ jobs:
         run: |
           mkdir -p out
           cp app/build/outputs/apk/release/app-release.apk "out/wa-harness-${GITHUB_REF_NAME}.apk"
+          cp app/src/main/assets/mods/*.wamod out/
           python3 scripts/gen_manifest.py \
             --apk "out/wa-harness-${GITHUB_REF_NAME}.apk" \
+            --wamod-dir out \
             --tag "$GITHUB_REF_NAME" \
             --changelog "$(cat "docs/releases/${GITHUB_REF_NAME}.md" 2>/dev/null)" \
             --out out/manifest.json
@@ -63,3 +65,4 @@ jobs:
           files: |
             out/wa-harness-${{ github.ref_name }}.apk
             out/manifest.json
+            out/*.wamod

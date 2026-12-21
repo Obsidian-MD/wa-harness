@@ -62,8 +62,12 @@ public final class WaApkCloner {
         return BASE_LABEL + " " + n;
     }
 
-    /** Writes the signed clone APK to {@code out} and checks that Android reads it as the new package. */
-    public static void build(Context context, int n, File out) throws Exception {
+    /**
+     * Writes the signed clone APK to {@code out} and checks that Android reads it as the new package.
+     * The copy carries assets/clone.json with its name and icon; it applies the icon itself at boot.
+     */
+    public static void build(Context context, WaCloneInfo info, File out) throws Exception {
+        int n = info.number;
         // The harness context reports WhatsApp's package and APKs; getOpPackageName() stays the real one.
         String selfPackage = context.getOpPackageName();
         ApplicationInfo self = context.getPackageManager().getApplicationInfo(selfPackage, 0);
@@ -71,7 +75,7 @@ public final class WaApkCloner {
             throw new IOException("harness instalado em splits; instale como APK único para clonar");
         }
         String newPackage = packageFor(n);
-        String newLabel = labelFor(n);
+        String newLabel = info.name;
         CharSequence label = self.nonLocalizedLabel != null ? self.nonLocalizedLabel : BASE_LABEL;
 
         File unsigned = new File(out.getParentFile(), out.getName() + ".unsigned");
@@ -81,7 +85,7 @@ public final class WaApkCloner {
             while (entries.hasMoreElements()) {
                 ZipEntry entry = entries.nextElement();
                 String name = entry.getName();
-                if (name.startsWith("META-INF/")) continue;
+                if (name.startsWith("META-INF/") || name.equals(WaCloneInfo.ASSET)) continue;
                 byte[] data = read(src.getInputStream(entry));
                 if (name.equals(MANIFEST)) {
                     data = WaAxmlStrings.replace(data, Map.of(
@@ -101,6 +105,9 @@ public final class WaApkCloner {
                 dst.write(data);
                 dst.closeEntry();
             }
+            dst.putNextEntry(new ZipEntry(WaCloneInfo.ASSET));
+            dst.write(info.toJson());
+            dst.closeEntry();
         }
 
         KeyStore.PrivateKeyEntry key = signingKey();
@@ -126,6 +133,27 @@ public final class WaApkCloner {
         if (parsed == null || !newPackage.equals(parsed.packageName)) {
             throw new IOException("APK gerado não abre como " + newPackage
                     + (parsed != null ? " (lido como " + parsed.packageName + ")" : ""));
+        }
+    }
+
+    /**
+     * Whether copy N was signed by this install's clone key. A copy made by an earlier install of the main
+     * harness (uninstalled since) carries a key that is gone, so Android refuses to update it.
+     */
+    public static boolean signedHere(Context context, int n) {
+        try {
+            PackageInfo pi = context.getPackageManager().getPackageInfo(packageFor(n), PackageManager.GET_SIGNING_CERTIFICATES);
+            KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+            store.load(null);
+            if (pi.signingInfo == null) return true;
+            if (!store.containsAlias(KEY_ALIAS)) return false;
+            byte[] ours = store.getCertificate(KEY_ALIAS).getEncoded();
+            for (android.content.pm.Signature s : pi.signingInfo.getApkContentsSigners()) {
+                if (java.util.Arrays.equals(s.toByteArray(), ours)) return true;
+            }
+            return false;
+        } catch (Exception e) {
+            return true;
         }
     }
 

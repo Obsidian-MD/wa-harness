@@ -23,7 +23,12 @@ import com.wa.harness.WaKeepAliveService;
 import com.wa.harness.WaMessageInspectorHook;
 import com.wa.harness.WaPackageLocator;
 import com.wa.harness.WaRuntime;
+import com.wa.harness.clone.WaApkCloner;
+import com.wa.harness.clone.WaCloneInfo;
 import com.wa.harness.clone.WaCloneSettingsSection;
+import com.wa.harness.clone.WaIcons;
+import com.wa.harness.clone.WaStatus;
+import com.wa.harness.clone.WaUpdater;
 import com.wa.harness.mods.ModRegistry;
 import com.wa.harness.mods.WaModLoader;
 import com.wa.harness.mods.WaStorage;
@@ -44,6 +49,9 @@ public final class WaSettingsScreens {
     static final String BACKGROUND = "background";
     static final String CLONES = "clones";
     static final String DIAG = "diag";
+    static final String ABOUT = "about";
+    static final String CLONE = "clone:";
+    static final String MOD_STORE = "modstore";
     static final String MOD_DETAIL = "moddetail:";
     static final String MOD_SCREEN = "mod:";
 
@@ -74,6 +82,10 @@ public final class WaSettingsScreens {
             WaModLoader.Item item = findModItem(screen.substring(MOD_DETAIL.length()));
             return item != null ? item.manifest.name : "Mod";
         }
+        if (screen.startsWith(CLONE)) {
+            Context h = WaRuntime.get().getHostContext();
+            return h != null ? WaCloneInfo.of(h, Integer.parseInt(screen.substring(CLONE.length()))).name : "Cópia";
+        }
         if (screen.startsWith(MOD_SCREEN)) {
             ModRegistry.Entry e = modEntry(screen);
             if (e == null) return "WA Harness";
@@ -86,6 +98,8 @@ public final class WaSettingsScreens {
             case BACKGROUND: return "Segundo plano";
             case CLONES: return "Cópias do harness";
             case DIAG: return "Diagnóstico";
+            case ABOUT: return "Sobre";
+            case MOD_STORE: return "Mods disponíveis";
             default: return "WA Harness";
         }
     }
@@ -95,11 +109,14 @@ public final class WaSettingsScreens {
         try {
             if (screen.startsWith(MOD_DETAIL)) modDetail(col, screen.substring(MOD_DETAIL.length()));
             else if (screen.startsWith(MOD_SCREEN)) modScreen(col);
+            else if (screen.startsWith(CLONE)) clone(col, Integer.parseInt(screen.substring(CLONE.length())));
             else switch (screen) {
                 case MODS: mods(col); break;
                 case BACKGROUND: background(col); break;
                 case CLONES: clones(col); break;
                 case DIAG: diag(col); break;
+                case ABOUT: about(col); break;
+                case MOD_STORE: modStore(col); break;
                 default: home(col);
             }
         } catch (Throwable t) {
@@ -165,12 +182,93 @@ public final class WaSettingsScreens {
 
         col.addView(ui.divider());
         col.addView(ui.scope("Sistema"));
-        ui.row("copy", "Cópias do harness").chevron().onClick(() -> go(CLONES)).addTo(col);
+        WaSettingsUi.Row clonesRow = ui.row("copy", "Cópias do harness");
+        if (isMain()) {
+            int old = 0;
+            for (int n : WaCloneSettingsSection.installed(host)) {
+                if (WaApkCloner.signedHere(host, n) && WaCloneSettingsSection.outdated(host, n)) old++;
+            }
+            if (old > 0) clonesRow.value(old == 1 ? "1 desatualizada" : old + " desatualizadas");
+        }
+        clonesRow.chevron().onClick(() -> go(CLONES)).addTo(col);
         boolean anyMod = false;
         for (WaModLoader.Item m : WaModLoader.get().scanMods()) anyMod |= m.enabled;
         ui.row("extension", "Mods e pacotes").state(anyMod).chevron().onClick(() -> go(MODS)).addTo(col);
         ui.row("battery", "Segundo plano").state(batteryUnrestricted()).chevron().onClick(() -> go(BACKGROUND)).addTo(col);
         modEntries(col, CAT_SYSTEM);
+        WaSettingsUi.Row aboutRow = ui.row("info", "Sobre");
+        if (WaUpdater.newer(host, WaUpdater.cached(host))) aboutRow.state(true).value("Atualização disponível");
+        aboutRow.chevron().onClick(() -> go(ABOUT)).addTo(col);
+        WaUpdater.checkDaily(host, () -> act.runOnUiThread(this::refresh));
+        waVersionNotice(col);
+    }
+
+    /** Tells once per WhatsApp update that hooks anchored on its code may need checking. */
+    private void waVersionNotice(LinearLayout col) {
+        WaPackageLocator.WaPackageInfo pkg = WaRuntime.get().getPkgInfo();
+        if (pkg == null) return;
+        android.content.SharedPreferences prefs = host.getSharedPreferences("wa_harness_updates", Context.MODE_PRIVATE);
+        String seen = prefs.getString("wa_version", null);
+        String now = pkg.versionName;
+        if (seen == null) {
+            prefs.edit().putString("wa_version", now).apply();
+            return;
+        }
+        if (seen.equals(now)) return;
+        col.addView(ui.divider());
+        col.addView(ui.note("O WhatsApp foi atualizado de " + seen + " para " + now + ". Confirme que os mods com "
+                + "hooks continuam funcionando (Mods e pacotes). Toque para dispensar."));
+        View note = col.getChildAt(col.getChildCount() - 1);
+        note.setOnClickListener(v -> {
+            prefs.edit().putString("wa_version", now).apply();
+            refresh();
+        });
+    }
+
+    private boolean isMain() {
+        return WaApkCloner.BASE_PACKAGE.equals(WaStorage.realPackage(host));
+    }
+
+    private void about(LinearLayout col) {
+        android.content.pm.PackageInfo self = WaCloneSettingsSection.packageInfo(host, WaStorage.realPackage(host));
+        String version = self != null ? self.versionName : "n/a";
+        ui.row("info", "Versão do harness").value(version).onClick(() -> copy("wa_harness_version", version)).addTo(col);
+        WaPackageLocator.WaPackageInfo pkg = WaRuntime.get().getPkgInfo();
+        ui.row("info", "WhatsApp").value(pkg != null ? pkg.versionName : "n/a").addTo(col);
+        if (isMain()) {
+            int icon = WaIcons.current(host, WaStorage.realPackage(host));
+            ui.row("palette", "Ícone do app").picture(ui.drawable(WaIcons.drawableName(icon)))
+                    .chevron().onClick(() -> pickIcon(icon, chosen -> run(() -> {
+                        WaIcons.apply(host, WaStorage.realPackage(host), chosen);
+                        refresh();
+                    }))).addTo(col);
+        }
+
+        col.addView(ui.divider());
+        col.addView(ui.scope("Atualização"));
+        WaUpdater.Release r = WaUpdater.cached(host);
+        if (WaUpdater.newer(host, r)) {
+            ui.row("download", "Atualizar para " + r.version).state(true).onClick(() -> {
+                if (!WaCloneSettingsSection.canInstall(act, this::toast, "Atualizar")) return;
+                background(() -> {
+                    WaUpdater.installHarness(host, r);
+                    return "Confirme a instalação. Depois, atualize as cópias.";
+                });
+            }).addTo(col);
+            if (!r.changelog.isEmpty()) col.addView(ui.note(r.changelog));
+        } else if (r != null) {
+            col.addView(ui.note("Você está na versão mais recente (" + r.version + ")."));
+        }
+        ui.row("refresh", "Verificar atualização").onClick(() -> background(() -> {
+            WaUpdater.Release got = WaUpdater.fetch(host);
+            return WaUpdater.newer(host, got) ? "Versão " + got.version + " disponível" : "Nenhuma atualização";
+        })).addTo(col);
+
+        col.addView(ui.divider());
+        col.addView(ui.scope("Mods"));
+        for (WaModLoader.Item m : WaModLoader.get().scanMods()) {
+            ui.row("extension", m.manifest.name).state(m.enabled).value(m.manifest.version).addTo(col);
+        }
     }
 
     /** Append the entries mods contributed to a category, alphabetically. */
@@ -187,6 +285,7 @@ public final class WaSettingsScreens {
 
     /** Agnostic manager: it installs, toggles, exports and removes; it never reads what a mod does. */
     private void mods(LinearLayout col) {
+        ui.row("download", "Buscar mods").chevron().onClick(() -> go(MOD_STORE)).addTo(col);
         ui.row("add", "Instalar de um arquivo").value(".wamod · .wapack").onClick(() -> pick(PICK_MOD_INSTALL, "*/*")).addTo(col);
 
         List<WaModLoader.Item> mods = WaModLoader.get().scanMods();
@@ -247,6 +346,7 @@ public final class WaSettingsScreens {
         for (String t : item.manifest.packTypes) packCount += WaModLoader.get().packsOfType(t).size();
         if (!item.manifest.packTypes.isEmpty()) ui.row("pack", "Pacotes").value(String.valueOf(packCount)).addTo(col);
         ui.row("folder", "Pasta").value("mods/" + item.dir.getName()).addTo(col);
+        if (!item.manifest.isPack()) modUpdateRow(col, item.manifest.id, item.manifest.version);
 
         col.addView(ui.divider());
         ui.row("download", "Exportar").value(".wamod").onClick(() -> background(() ->
@@ -298,29 +398,250 @@ public final class WaSettingsScreens {
     }
 
     private void clones(LinearLayout col) {
-        TextView status = ui.note("");
-        status.setVisibility(View.GONE);
-        ui.row("add", "Criar cópia").onClick(() -> WaCloneSettingsSection.start(act, msg -> {
-            status.setText(msg);
-            status.setVisibility(View.VISIBLE);
-        })).addTo(col);
-        // copies are signed with the main harness's keystore key, so only it can update them
-        boolean main = com.wa.harness.clone.WaApkCloner.BASE_PACKAGE.equals(host.getOpPackageName());
-        java.util.List<Integer> copies = main ? WaCloneSettingsSection.installed(host) : java.util.List.of();
+        TextView status = statusNote();
+        if (!isMain()) {
+            col.addView(ui.note("As cópias são criadas e atualizadas pelo harness principal."));
+            return;
+        }
+        ui.row("add", "Criar cópia").onClick(() -> askName("Nome da cópia",
+                WaApkCloner.labelFor(WaApkCloner.nextCloneNumber(host)), name ->
+                        pickIcon(WaIcons.DEFAULT, icon -> WaCloneSettingsSection.create(act, name, icon, show(status)))))
+                .addTo(col);
+        List<Integer> copies = WaCloneSettingsSection.installed(host);
         if (!copies.isEmpty()) {
             col.addView(ui.divider());
             col.addView(ui.scope("Instaladas"));
             for (int n : copies) {
-                boolean old = WaCloneSettingsSection.outdated(host, n);
-                ui.row("copy", com.wa.harness.clone.WaApkCloner.labelFor(n)).state(!old)
-                        .value(old ? "Desatualizada" : "Atualizada").addTo(col);
+                WaCloneInfo info = WaCloneInfo.of(host, n);
+                ui.row("copy", info.name).picture(ui.drawable(WaIcons.drawableName(info.icon)))
+                        .value(cloneState(n)).chevron().onClick(() -> go(CLONE + n)).addTo(col);
             }
-            ui.row("refresh", "Atualizar cópias").onClick(() -> WaCloneSettingsSection.updateAll(act, msg -> {
-                status.setText(msg);
-                status.setVisibility(View.VISIBLE);
-            })).addTo(col);
+            ui.row("refresh", "Atualizar cópias").onClick(() -> WaCloneSettingsSection.updateAll(act, show(status))).addTo(col);
         }
         col.addView(status);
+        if (!WaStorage.hasAllFilesAccess()) {
+            col.addView(ui.note("Sem acesso a todos os arquivos, o harness não lê o estado das cópias."));
+            ui.row("folder", "Permitir acesso aos arquivos").onClick(this::requestAllFilesAccess).addTo(col);
+        }
+    }
+
+    private String cloneState(int n) {
+        if (!WaApkCloner.signedHere(host, n)) return "Chave antiga";
+        if (WaCloneSettingsSection.outdated(host, n)) return "Desatualizada";
+        WaStatus st = WaStatus.read(n);
+        if (st == null) return "Nunca aberta";
+        return st.registered ? "Atualizada" : "Não registrada";
+    }
+
+    private void clone(LinearLayout col, int n) {
+        String pkgName = WaApkCloner.packageFor(n);
+        android.content.pm.PackageInfo pi = WaCloneSettingsSection.packageInfo(host, pkgName);
+        File folder = new File(android.os.Environment.getExternalStorageDirectory(), "WaHarness/WaHarness" + n);
+        if (pi == null) {
+            col.addView(ui.note("Esta cópia não está instalada."));
+            if (folder.isDirectory()) {
+                ui.row("delete", "Apagar a pasta WaHarness" + n).danger().onClick(() -> confirm(
+                        "Apagar " + folder.getAbsolutePath() + "?", "Apagar", () -> background(() -> {
+                            deleteTree(folder);
+                            return "Pasta apagada";
+                        }))).addTo(col);
+            }
+            return;
+        }
+        WaCloneInfo info = WaCloneInfo.of(host, n);
+        WaStatus st = WaStatus.read(n);
+        TextView status = statusNote();
+        java.text.DateFormat fmt = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT);
+
+        boolean ours = WaApkCloner.signedHere(host, n);
+        if (!ours) {
+            col.addView(ui.note("Esta cópia foi assinada por uma instalação anterior do harness principal. O Android "
+                    + "não aceita atualizá-la, renomeá-la nem trocar o ícone. Ela continua funcionando; para voltar a "
+                    + "atualizar, desinstale e crie de novo (o número precisa ser registrado outra vez)."));
+        }
+        col.addView(ui.scope("Informações"));
+        ui.row("code", "Pacote").value(pkgName).addTo(col);
+        ui.row("info", "Versão").value(pi.versionName).state(!WaCloneSettingsSection.outdated(host, n)).addTo(col);
+        if (info.created > 0) ui.row("info", "Criada em").value(fmt.format(new java.util.Date(info.created))).addTo(col);
+        ui.row("refresh", "Atualizada em").value(fmt.format(new java.util.Date(pi.lastUpdateTime))).addTo(col);
+        ui.row("play", "Última abertura").value(st != null ? fmt.format(new java.util.Date(st.lastOpened)) : "Nunca aberta").addTo(col);
+        if (st != null) {
+            ui.row("info", "WhatsApp").value(st.whatsappVersion).addTo(col);
+            ui.row("qr", "Número").state(st.registered).value(st.registered
+                    ? (st.number.isEmpty() ? "Registrada" : st.number) : "Não registrada").addTo(col);
+        }
+
+        col.addView(ui.divider());
+        col.addView(ui.scope("Ações"));
+        ui.row("play", "Abrir").onClick(() -> {
+            Intent launch = host.getPackageManager().getLaunchIntentForPackage(pkgName);
+            if (launch != null) act.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            else toast("A cópia não tem tela inicial");
+        }).addTo(col);
+        if (ours) {
+            ui.row("download", "Atualizar").onClick(() -> WaCloneSettingsSection.rebuild(act, n, null, 0, show(status))).addTo(col);
+            ui.row("font", "Renomear").value(info.name).onClick(() -> askName("Nome da cópia", info.name,
+                    name -> WaCloneSettingsSection.rebuild(act, n, name, 0, show(status)))).addTo(col);
+            ui.row("palette", "Trocar ícone").picture(ui.drawable(WaIcons.drawableName(info.icon))).onClick(() ->
+                    pickIcon(info.icon, icon -> WaCloneSettingsSection.rebuild(act, n, null, icon, show(status)))).addTo(col);
+        }
+        ui.row("info", "Informações do app").onClick(() -> act.startActivity(new Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkgName)))).addTo(col);
+        ui.row("folder", "Pasta").value(folder.getAbsolutePath()).onClick(() -> copy("wa_clone_dir", folder.getAbsolutePath())).addTo(col);
+        ui.row("delete", "Desinstalar").danger().onClick(() -> confirm("Desinstalar " + info.name + "?",
+                st != null && st.registered
+                        ? "Os dados da cópia serão apagados e o número " + st.number + " precisará ser registrado de novo."
+                        : "Os dados da cópia serão apagados. A pasta WaHarness" + n + " é mantida.",
+                "Desinstalar", () -> WaCloneSettingsSection.uninstall(act, n))).addTo(col);
+        col.addView(status);
+    }
+
+    private static void deleteTree(File f) {
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) deleteTree(k);
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
+    }
+
+    private TextView statusNote() {
+        TextView status = ui.note("");
+        status.setVisibility(View.GONE);
+        return status;
+    }
+
+    private static java.util.function.Consumer<String> show(TextView status) {
+        return msg -> {
+            status.setText(msg);
+            status.setVisibility(View.VISIBLE);
+        };
+    }
+
+    private void askName(String title, String initial, java.util.function.Consumer<String> onName) {
+        android.widget.EditText input = new android.widget.EditText(act);
+        input.setText(initial);
+        input.setSingleLine(true);
+        input.setSelectAllOnFocus(true);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(30)});
+        android.widget.FrameLayout box = new android.widget.FrameLayout(act);
+        box.setPadding(ui.dp(24), ui.dp(8), ui.dp(24), 0);
+        box.addView(input);
+        new AlertDialog.Builder(act)
+                .setTitle(title)
+                .setView(box)
+                .setPositiveButton("Continuar", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) toast("Digite um nome");
+                    else onName.accept(name);
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    /** Grid of the 25 launcher presets; the current one is outlined. */
+    private void pickIcon(int current, java.util.function.IntConsumer onIcon) {
+        android.widget.GridLayout grid = new android.widget.GridLayout(act);
+        grid.setColumnCount(5);
+        grid.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8));
+        AlertDialog[] dialog = new AlertDialog[1];
+        int size = ui.dp(52);
+        for (int i = 1; i <= WaIcons.COUNT; i++) {
+            int icon = i;
+            android.widget.ImageView iv = new android.widget.ImageView(act);
+            iv.setImageDrawable(ui.drawable(WaIcons.drawableName(i)));
+            iv.setClipToOutline(true);
+            iv.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override
+                public void getOutline(View v, android.graphics.Outline o) {
+                    o.setOval(0, 0, v.getWidth(), v.getHeight());
+                }
+            });
+            iv.setContentDescription("Ícone " + i);
+            if (i == current) {
+                android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
+                ring.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                ring.setStroke(ui.dp(3), 0xFF21C063);
+                iv.setForeground(ring);
+            }
+            iv.setOnClickListener(v -> {
+                dialog[0].dismiss();
+                onIcon.accept(icon);
+            });
+            android.widget.GridLayout.LayoutParams lp = new android.widget.GridLayout.LayoutParams();
+            lp.width = size;
+            lp.height = size;
+            lp.setMargins(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6));
+            grid.addView(iv, lp);
+        }
+        android.widget.FrameLayout center = new android.widget.FrameLayout(act);
+        center.addView(grid, new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER_HORIZONTAL));
+        ScrollView scroll = new ScrollView(act);
+        scroll.addView(center);
+        dialog[0] = new AlertDialog.Builder(act)
+                .setTitle("Escolha o ícone")
+                .setView(scroll)
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    /** Mods published with the latest release; installs and updates are checked by sha256. */
+    private void modStore(LinearLayout col) {
+        WaUpdater.Release r = WaUpdater.cached(host);
+        ui.row("refresh", "Verificar de novo").onClick(() -> background(() -> {
+            WaUpdater.fetch(host);
+            return "Lista atualizada";
+        })).addTo(col);
+        if (r == null) {
+            col.addView(ui.note("Buscando a lista de mods da última versão..."));
+            background(() -> {
+                WaUpdater.fetch(host);
+                return "Lista atualizada";
+            });
+            return;
+        }
+        col.addView(ui.divider());
+        col.addView(ui.scope("Versão " + r.version));
+        if (r.mods.isEmpty()) col.addView(ui.note("Nenhum mod publicado nesta versão."));
+        for (WaUpdater.ModRelease m : r.mods) {
+            WaModLoader.Item have = findModItem(m.id);
+            WaSettingsUi.Row row = ui.row("extension", m.name);
+            if (m.file == null) {
+                row.value("Sem arquivo na release").addTo(col);
+            } else if (have == null) {
+                row.value("Instalar " + m.version).onClick(() -> installFromRelease(r, m)).addTo(col);
+            } else if (WaUpdater.isNewer(m.version, have.manifest.version)) {
+                row.state(true).value("Atualizar para " + m.version).onClick(() -> installFromRelease(r, m)).addTo(col);
+            } else {
+                row.state(have.enabled).value("Instalado " + have.manifest.version).addTo(col);
+            }
+        }
+    }
+
+    private void modUpdateRow(LinearLayout col, String id, String version) {
+        WaUpdater.Release r = WaUpdater.cached(host);
+        WaUpdater.ModRelease m = r != null ? r.mod(id) : null;
+        if (m != null && m.file != null && WaUpdater.isNewer(m.version, version)) {
+            ui.row("download", "Atualizar para " + m.version).state(true).onClick(() -> installFromRelease(r, m)).addTo(col);
+        } else {
+            ui.row("refresh", "Buscar atualização").value(m != null ? "Em dia" : "").onClick(() -> background(() -> {
+                WaUpdater.Release got = WaUpdater.fetch(host);
+                WaUpdater.ModRelease gm = got.mod(id);
+                return gm != null && WaUpdater.isNewer(gm.version, version)
+                        ? "Versão " + gm.version + " disponível" : "Nenhuma atualização";
+            })).addTo(col);
+        }
+    }
+
+    private void installFromRelease(WaUpdater.Release r, WaUpdater.ModRelease m) {
+        background(() -> {
+            File f = WaUpdater.downloadMod(host, r, m);
+            try {
+                WaModLoader.Item item = WaModLoader.get().install(Uri.fromFile(f));
+                return item.manifest.name + " " + item.manifest.version + " instalado";
+            } finally {
+                f.delete();
+            }
+        });
     }
 
     private void diag(LinearLayout col) {
@@ -377,8 +698,13 @@ public final class WaSettingsScreens {
     }
 
     private void confirm(String title, String action, Runnable onConfirm) {
+        confirm(title, null, action, onConfirm);
+    }
+
+    private void confirm(String title, String message, String action, Runnable onConfirm) {
         new AlertDialog.Builder(act)
                 .setTitle(title)
+                .setMessage(message)
                 .setPositiveButton(action, (d, w) -> onConfirm.run())
                 .setNegativeButton("Cancelar", null)
                 .show();

@@ -31,7 +31,7 @@ public final class WaStorage {
     }
 
     /** The process package (com.wa.harness[.cN]); the host context's getOpPackageName may report WA's. */
-    private static String realPackage(Context context) {
+    public static String realPackage(Context context) {
         try {
             String p = (String) Class.forName("android.app.ActivityThread")
                     .getMethod("currentPackageName").invoke(null);
