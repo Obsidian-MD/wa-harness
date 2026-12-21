@@ -27,7 +27,7 @@ dependencies {
     compileOnly(project(":mod-api"))
 }
 
-// Build <module>/build/<id>.wamod and drop a copy into the app assets so it ships bundled.
+// Build <module>/build/<id>.wamod and drop a copy into the assets that debug and perf builds bundle.
 // Dexes the library's own classes only (the contract stays in the harness), then zips manifest + dex.
 val wamodId = "wa.capture"
 val sdkDir: File = run {
@@ -44,7 +44,7 @@ val packageWamod by tasks.registering {
     val aar = layout.buildDirectory.file("outputs/aar/capture-release.aar")
     val manifestJson = layout.projectDirectory.file("src/main/wamod/manifest.json")
     val outWamod = layout.buildDirectory.file("$wamodId.wamod")
-    val assetCopy = rootProject.layout.projectDirectory.file("app/src/main/assets/mods/$wamodId.wamod")
+    val assetCopy = rootProject.layout.projectDirectory.file("app/src/bundled/assets/mods/$wamodId.wamod")
     val modApiAar = project(":mod-api").layout.buildDirectory.file("outputs/aar/mod-api-release.aar")
     val sdk: File = sdkDir
     inputs.file(aar)

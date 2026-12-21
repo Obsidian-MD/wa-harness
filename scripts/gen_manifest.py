@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the release manifest.json: version, commit, date, APK sha256 and the bundled mods with their .wamod files."""
+"""Build the release manifest.json: version, commit, date, APK sha256 and the built-in mods with their .wamod files."""
 import argparse
 import datetime
 import glob

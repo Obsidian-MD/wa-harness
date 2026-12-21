@@ -43,13 +43,13 @@ jobs:
           WA_KEYSTORE_PASSWORD: ${{ secrets.WA_KEYSTORE_PASSWORD }}
           WA_KEY_ALIAS: ${{ secrets.WA_KEY_ALIAS }}
           WA_KEY_PASSWORD: ${{ secrets.WA_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon :app:assembleRelease
+        run: ./gradlew --no-daemon :app:assembleRelease :mods:theme:packageWamod :mods:inspector:packageWamod :mods:capture:packageWamod
 
       - name: Stage assets
         run: |
           mkdir -p out
           cp app/build/outputs/apk/release/app-release.apk "out/wa-harness-${GITHUB_REF_NAME}.apk"
-          cp app/src/main/assets/mods/*.wamod out/
+          cp mods/*/build/*.wamod out/
           python3 scripts/gen_manifest.py \
             --apk "out/wa-harness-${GITHUB_REF_NAME}.apk" \
             --wamod-dir out \

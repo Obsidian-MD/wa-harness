@@ -130,7 +130,10 @@ dependencies {
     implementation(project(":mod-api"))
 }
 
-// Bundle the built-in mods (.wamod) into assets before assets are merged into the APK.
-tasks.matching { it.name == "preBuild" }.configureEach {
+// Debug and perf builds bundle the built-in mods (.wamod) for local testing. Release ships none:
+// its mods are release assets listed in manifest.json and installed from the in-app store.
+android.sourceSets["debug"].assets.srcDir("src/bundled/assets")
+android.sourceSets["perf"].assets.srcDir("src/bundled/assets")
+tasks.matching { it.name == "preDebugBuild" || it.name == "prePerfBuild" }.configureEach {
     dependsOn(":mods:theme:packageWamod", ":mods:inspector:packageWamod", ":mods:capture:packageWamod")
 }

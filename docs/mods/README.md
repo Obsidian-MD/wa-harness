@@ -141,8 +141,9 @@ screen. The listener is cleared on disable.
 
 ## Building a `.wamod`
 
-The bundled mods are built by the `packageWamod` Gradle task: it runs d8 over the mod's classes and
-zips `manifest.json` + `classes.dex` (plus any `data/`) into `dist/<id>.wamod`. Compile against the
+The built-in mods are built by the `packageWamod` Gradle task: it runs d8 over the mod's classes and
+zips `manifest.json` + `classes.dex` (plus any `data/`) into `build/<id>.wamod`. Debug and perf builds
+bundle a copy; release builds do not, and the release publishes the `.wamod` files instead. Compile against the
 contract with `compileOnly(project(":mod-api"))` — the harness already ships those classes, so they
 must not be in your dex.
 

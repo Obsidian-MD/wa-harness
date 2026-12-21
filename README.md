@@ -11,7 +11,7 @@ an on-screen inspector, a visual theme and an event-capture mod ship as worked e
 | `app/` | the harness Android app (Java) and its native glue |
 | `core/` | the native core: standalone ELF loader/linker and the JNI bridge (C) |
 | `mod-api/` | the contract mods compile against (`:mod-api`) |
-| `mods/` | the bundled mods (`capture`, `inspector`, `theme`) and the native probe |
+| `mods/` | the built-in mods (`capture`, `inspector`, `theme`) and the native probe |
 | `third_party/` | the local Maven repo with LSPlant (see its README for the license notice) |
 | `design/icons/` | the icon presets used for the side-by-side copies |
 | `docs/` | user and mod-author documentation |
@@ -35,8 +35,10 @@ The version comes from git: `versionCode` is the commit count and `versionName` 
 ## Releases
 
 Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`: it builds, signs the APK with a release
-key taken from repository secrets, and publishes the APK together with a `manifest.json`
-(version, commit, date, APK sha256 and the bundled mods) to the GitHub release.
+key taken from repository secrets, and publishes the APK, the built-in mods' `.wamod` files and a
+`manifest.json` (version, commit, date, sha256 of each file) to the GitHub release. The release APK
+carries no mods: they are installed from the in-app store. Debug and perf builds bundle them for
+local testing.
 
 Signing secrets: `WA_KEYSTORE_BASE64`, `WA_KEYSTORE_PASSWORD`, `WA_KEY_ALIAS`, `WA_KEY_PASSWORD`.
 
