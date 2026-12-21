@@ -73,12 +73,16 @@ android {
         create("perf") {
             initWith(getByName("release"))
             matchingFallbacks += listOf("release")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
             isDebuggable = false
             isJniDebuggable = false
             isMinifyEnabled = false
         }
         debug {
+            // Same key as release, so debug and release builds install over each other.
+            if (releaseKeystore != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isDebuggable = true
             isJniDebuggable = true
         }
