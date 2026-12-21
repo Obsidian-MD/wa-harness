@@ -72,6 +72,7 @@ android {
         }
         create("perf") {
             initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
             signingConfig = signingConfigs.getByName("debug")
             isDebuggable = false
             isJniDebuggable = false
