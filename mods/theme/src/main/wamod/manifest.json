@@ -1,0 +1,10 @@
+{
+  "kind": "mod",
+  "id": "wa.theme",
+  "name": "Tema",
+  "version": "1.0.0",
+  "author": "WA Harness",
+  "api": 1,
+  "entry": "com.wa.mods.theme.Main",
+  "packTypes": ["wa.theme"]
+}

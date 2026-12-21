@@ -1,0 +1,98 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "org.lsposed.lsplant",
+    "module": "lsplant-standalone",
+    "version": "6.5.0-afa9007",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "8.14.2"
+    }
+  },
+  "variants": [
+    {
+      "name": "standaloneVariantStandaloneApiPublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api"
+      },
+      "files": [
+        {
+          "name": "lsplant-standalone-6.5.0-afa9007.aar",
+          "url": "lsplant-standalone-6.5.0-afa9007.aar",
+          "size": 315743,
+          "sha512": "55c3ee75af2aa33ee9830f95f05fe82b09c9d3c9ce4408f5b2c82c060365ad26e23049279fcfc76ce43c390c314e7d4ab68377dcc434a37a1387d8492c5479d7",
+          "sha256": "3e436e292e0007f5f28b99b4fa6dfb4df67a93d9d36fa7933bda733e153478fb",
+          "sha1": "00c5e639909104280149c92cbcb8e5aaf91227f5",
+          "md5": "5d31b4adf0b05acaf1568342dfd00d0f"
+        }
+      ]
+    },
+    {
+      "name": "standaloneVariantStandaloneRuntimePublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "lsplant-standalone-6.5.0-afa9007.aar",
+          "url": "lsplant-standalone-6.5.0-afa9007.aar",
+          "size": 315743,
+          "sha512": "55c3ee75af2aa33ee9830f95f05fe82b09c9d3c9ce4408f5b2c82c060365ad26e23049279fcfc76ce43c390c314e7d4ab68377dcc434a37a1387d8492c5479d7",
+          "sha256": "3e436e292e0007f5f28b99b4fa6dfb4df67a93d9d36fa7933bda733e153478fb",
+          "sha1": "00c5e639909104280149c92cbcb8e5aaf91227f5",
+          "md5": "5d31b4adf0b05acaf1568342dfd00d0f"
+        }
+      ]
+    },
+    {
+      "name": "standaloneVariantStandaloneSourcePublication",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "lsplant-standalone-6.5.0-afa9007-sources.jar",
+          "url": "lsplant-standalone-6.5.0-afa9007-sources.jar",
+          "size": 261,
+          "sha512": "1487e5a20c9e4d74f298e07c42e96a61be11b7a768c3fbc199ee138cd68e1fc2267d1cfe3f11f288acc05df755315344d052cc5f6f751f126ab4fe1caa5125ea",
+          "sha256": "c6deada2fac53b8ea6523dbda77597b128006674616f140f04df23264c6d1aa3",
+          "sha1": "2ad14aed781c4a73ed4dbb421966d408a0a06686",
+          "md5": "f43436d6bec321290f6af228ad602604"
+        }
+      ]
+    },
+    {
+      "name": "standaloneVariantStandaloneJavaDocPublication",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "javadoc",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "lsplant-standalone-6.5.0-afa9007-javadoc.jar",
+          "url": "lsplant-standalone-6.5.0-afa9007-javadoc.jar",
+          "size": 261,
+          "sha512": "1487e5a20c9e4d74f298e07c42e96a61be11b7a768c3fbc199ee138cd68e1fc2267d1cfe3f11f288acc05df755315344d052cc5f6f751f126ab4fe1caa5125ea",
+          "sha256": "c6deada2fac53b8ea6523dbda77597b128006674616f140f04df23264c6d1aa3",
+          "sha1": "2ad14aed781c4a73ed4dbb421966d408a0a06686",
+          "md5": "f43436d6bec321290f6af228ad602604"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+# Build output
+dist/
+.gradle/
+build/
+app/build/
+.cxx/
+
+# Android Studio / IDE
+.idea/
+*.iml
+local.properties
+
+# Native build artifacts
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+*.ninja
+.ninja_*
+*.o
+*.a
+*.so
+*.dex
+*.apk
+*.aab
+
+# Vendored third-party prebuilt libraries are tracked despite the rules above
+!third_party/shadowhook/jni/**/*.so
+
+# OS / editor temp
+.DS_Store
+Thumbs.db
+*~

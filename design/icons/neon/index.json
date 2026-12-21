@@ -1,0 +1,11 @@
+{
+  "source": "sheet.png",
+  "size": 235,
+  "icons": {
+    "01": "balao-x", "02": "fita", "03": "gato-mascara", "04": "hexagono-aberto", "05": "balao-fantasma",
+    "06": "encapuzado", "07": "m-dobrado", "08": "balao-estrela", "09": "corte-diagonal", "10": "anel-estrela",
+    "11": "moldura", "12": "raposa-estrela", "13": "g-pixel", "14": "w-onda", "15": "z",
+    "16": "hexagono-estrela", "17": "origami", "18": "alien", "19": "app-pixel", "20": "besouro",
+    "21": "balao-curvo", "22": "infinito", "23": "cubo", "24": "m-asas", "25": "folha"
+  }
+}

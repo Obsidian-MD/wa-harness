@@ -1,0 +1,161 @@
+package com.wa.harness.clone;
+
+import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+
+import com.android.apksig.ApkSigner;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.math.BigInteger;
+import java.security.KeyPairGenerator;
+import java.security.KeyStore;
+import java.security.cert.X509Certificate;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.Map;
+import java.util.zip.CRC32;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
+
+import javax.security.auth.x500.X500Principal;
+
+/**
+ * Builds a copy of the running harness APK under another package name, so it installs side by side with its
+ * own data and sandbox. Only the manifest's package and label change; the code keeps its com.wa.harness classes.
+ */
+public final class WaApkCloner {
+    public static final String BASE_PACKAGE = "com.wa.harness";
+    private static final String BASE_LABEL = "WA Harness";
+    private static final String MANIFEST = "AndroidManifest.xml";
+    private static final String KEY_ALIAS = "wa_harness_clone_signer";
+    private static final int PAGE_ALIGNMENT = 16384;
+
+    private WaApkCloner() {}
+
+    /** First com.wa.harness.cN, N >= 2, that is not installed for this user. */
+    public static int nextCloneNumber(Context context) {
+        PackageManager pm = context.getPackageManager();
+        for (int n = 2; ; n++) {
+            try {
+                pm.getPackageInfo(packageFor(n), 0);
+            } catch (PackageManager.NameNotFoundException e) {
+                return n;
+            }
+        }
+    }
+
+    public static String packageFor(int n) {
+        return BASE_PACKAGE + ".c" + n;
+    }
+
+    public static String labelFor(int n) {
+        return BASE_LABEL + " " + n;
+    }
+
+    /** Writes the signed clone APK to {@code out} and checks that Android reads it as the new package. */
+    public static void build(Context context, int n, File out) throws Exception {
+        // The harness context reports WhatsApp's package and APKs; getOpPackageName() stays the real one.
+        String selfPackage = context.getOpPackageName();
+        ApplicationInfo self = context.getPackageManager().getApplicationInfo(selfPackage, 0);
+        if (self.splitSourceDirs != null && self.splitSourceDirs.length > 0) {
+            throw new IOException("harness instalado em splits; instale como APK único para clonar");
+        }
+        String newPackage = packageFor(n);
+        String newLabel = labelFor(n);
+        CharSequence label = self.nonLocalizedLabel != null ? self.nonLocalizedLabel : BASE_LABEL;
+
+        File unsigned = new File(out.getParentFile(), out.getName() + ".unsigned");
+        try (ZipFile src = new ZipFile(self.sourceDir);
+             ZipOutputStream dst = new ZipOutputStream(new FileOutputStream(unsigned))) {
+            Enumeration<? extends ZipEntry> entries = src.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                if (name.startsWith("META-INF/")) continue;
+                byte[] data = read(src.getInputStream(entry));
+                if (name.equals(MANIFEST)) {
+                    data = WaAxmlStrings.replace(data, Map.of(
+                            selfPackage, newPackage,
+                            label.toString(), newLabel));
+                }
+                ZipEntry copy = new ZipEntry(name);
+                if (entry.getMethod() == ZipEntry.STORED) {
+                    CRC32 crc = new CRC32();
+                    crc.update(data);
+                    copy.setMethod(ZipEntry.STORED);
+                    copy.setSize(data.length);
+                    copy.setCompressedSize(data.length);
+                    copy.setCrc(crc.getValue());
+                }
+                dst.putNextEntry(copy);
+                dst.write(data);
+                dst.closeEntry();
+            }
+        }
+
+        KeyStore.PrivateKeyEntry key = signingKey();
+        ApkSigner.SignerConfig signer = new ApkSigner.SignerConfig.Builder(
+                "harness", key.getPrivateKey(),
+                Collections.singletonList((X509Certificate) key.getCertificate())).build();
+        try {
+            new ApkSigner.Builder(Collections.singletonList(signer))
+                    .setInputApk(unsigned)
+                    .setOutputApk(out)
+                    .setMinSdkVersion(31)
+                    .setV1SigningEnabled(false)
+                    .setV2SigningEnabled(true)
+                    .setV3SigningEnabled(true)
+                    .setLibraryPageAlignmentBytes(PAGE_ALIGNMENT)
+                    .build()
+                    .sign();
+        } finally {
+            unsigned.delete();
+        }
+
+        PackageInfo parsed = context.getPackageManager().getPackageArchiveInfo(out.getPath(), 0);
+        if (parsed == null || !newPackage.equals(parsed.packageName)) {
+            throw new IOException("APK gerado não abre como " + newPackage
+                    + (parsed != null ? " (lido como " + parsed.packageName + ")" : ""));
+        }
+    }
+
+    private static byte[] read(InputStream in) throws IOException {
+        try (InputStream stream = in) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[64 * 1024];
+            for (int n; (n = stream.read(buffer)) > 0; ) out.write(buffer, 0, n);
+            return out.toByteArray();
+        }
+    }
+
+    /** One RSA key per device in AndroidKeyStore; its self-signed certificate signs every clone made here. */
+    private static KeyStore.PrivateKeyEntry signingKey() throws Exception {
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        if (!store.containsAlias(KEY_ALIAS)) {
+            Calendar end = Calendar.getInstance();
+            end.add(Calendar.YEAR, 30);
+            KeyPairGenerator generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore");
+            generator.initialize(new KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_SIGN)
+                    .setKeySize(2048)
+                    .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA512)
+                    .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)
+                    .setCertificateSubject(new X500Principal("CN=WA Harness clone"))
+                    .setCertificateSerialNumber(BigInteger.ONE)
+                    .setCertificateNotAfter(end.getTime())
+                    .build());
+            generator.generateKeyPair();
+        }
+        return (KeyStore.PrivateKeyEntry) store.getEntry(KEY_ALIAS, null);
+    }
+}

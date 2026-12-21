@@ -1,0 +1,10 @@
+{
+  "kind": "mod",
+  "id": "wa.inspector",
+  "name": "Inspetor de tela",
+  "version": "1.0.0",
+  "author": "WA Harness",
+  "api": 1,
+  "entry": "com.wa.mods.inspector.Main",
+  "packTypes": ["wa.inspector.rules"]
+}

@@ -1,0 +1,9 @@
+{
+  "kind": "mod",
+  "id": "wa.capture",
+  "name": "Captura",
+  "version": "1.0.0",
+  "author": "WA Harness",
+  "api": 1,
+  "entry": "com.wa.mods.capture.Main"
+}

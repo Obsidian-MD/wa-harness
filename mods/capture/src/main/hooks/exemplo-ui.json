@@ -1,0 +1,21 @@
+{
+  "id": "exemplo-ui",
+  "enabled": false,
+  "channel": "method",
+  "hooks": [
+    {
+      "name": "clique-em-view",
+      "target": { "class": "android.view.View", "method": "performClick", "params": [] },
+      "capture": { "args": false, "return": true, "this": false, "stack": 3, "maxDepth": 1 }
+    },
+    {
+      "name": "tela-de-chamada-recebida",
+      "target": { "anchorString": "voip/service/startActivityForIncomingCall Enter" },
+      "capture": { "args": true, "return": true, "this": false, "stack": 0, "maxDepth": 2 }
+    },
+    {
+      "name": "ancora-inexistente",
+      "target": { "anchorString": "esta string nao existe no WhatsApp" }
+    }
+  ]
+}

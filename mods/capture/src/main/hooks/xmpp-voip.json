@@ -1,0 +1,46 @@
+{
+  "id": "xmpp-voip",
+  "channel": "method",
+  "hooks": [
+    {
+      "name": "xmpp.in",
+      "kind": "xmpp.in",
+      "target": { "anchorString": "RECV " },
+      "capture": { "format": "protocolNode", "node": "return", "tags": ["call", "ack", "receipt", "notification"] }
+    },
+    {
+      "name": "xmpp.out",
+      "kind": "xmpp.out",
+      "target": { "anchorString": "SEND ", "all": true },
+      "capture": { "format": "protocolNode", "node": "arg0", "rootOnly": true, "tags": ["call", "ack", "receipt", "notification"] }
+    },
+    {
+      "name": "voip.jni.node",
+      "kind": "voip.jni.node",
+      "target": { "class": "com.whatsapp.infra.protocol.ProtocolJniHelper", "method": "createProtocolTreeNode" },
+      "capture": { "format": "protocolNode", "node": "return", "tags": ["call"] }
+    },
+    {
+      "name": "voip.offer",
+      "enabled": false,
+      "_note": "Na 2.26.49.x a ancora cai num Runnable generico (X.F0J#run) que despacha muitas tarefas; a oferta completa ja sai em xmpp.in e voip.handle-offer.",
+      "target": { "anchorString": "voip/receive_message/call-offer, id: " },
+      "capture": { "args": false, "this": true, "return": false, "maxDepth": 2 }
+    },
+    {
+      "name": "voip.handle-offer",
+      "target": { "anchorString": "voip/service/maybeHandleIncomingOffer: decryptCallPayloadForStanza failed: " },
+      "capture": { "args": true, "return": true, "maxDepth": 2 }
+    },
+    {
+      "name": "voip.launch",
+      "target": { "anchorString": "voip/service/startActivityForIncomingCall Enter" },
+      "capture": { "args": true, "return": false, "maxDepth": 2 }
+    },
+    {
+      "name": "companion.props",
+      "target": { "anchorString": ", supportCallLogHistory: ", "all": true },
+      "capture": { "args": true, "return": true, "this": false, "maxDepth": 2 }
+    }
+  ]
+}
