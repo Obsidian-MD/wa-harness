@@ -285,6 +285,7 @@ public final class WaSettingsScreens {
 
     /** Agnostic manager: it installs, toggles, exports and removes; it never reads what a mod does. */
     private void mods(LinearLayout col) {
+        if (WaModLoader.get().needsRelocation()) col.post(this::relocateMods);
         ui.row("download", "Buscar mods").chevron().onClick(() -> go(MOD_STORE)).addTo(col);
         ui.row("add", "Instalar de um arquivo").value(".wamod · .wapack").onClick(() -> pick(PICK_MOD_INSTALL, "*/*")).addTo(col);
 
@@ -313,11 +314,19 @@ public final class WaSettingsScreens {
         col.addView(ui.divider());
         String folder = WaStorage.root(host).getAbsolutePath();
         ui.row("folder", "Pasta").value(folder).onClick(() -> copy("wa_mods_dir", folder)).addTo(col);
-        ui.row("refresh", "Reler a pasta").onClick(this::refresh).addTo(col);
+        ui.row("refresh", "Reler a pasta").onClick(this::relocateMods).addTo(col);
         if (!WaStorage.hasAllFilesAccess()) {
             col.addView(ui.note("Sem acesso a todos os arquivos: a pasta pública /sdcard/WaHarness fica indisponível."));
             ui.row("folder", "Permitir acesso aos arquivos").onClick(this::requestAllFilesAccess).addTo(col);
         }
+    }
+
+    /** On the UI thread: mods' onDisable/onEnable may touch views. */
+    private void relocateMods() {
+        run(() -> {
+            toast(WaModLoader.get().relocate());
+            refresh();
+        });
     }
 
     private static String readerName(List<WaModLoader.Item> mods, String type) {
@@ -733,16 +742,28 @@ public final class WaSettingsScreens {
         }
     }
 
+    /** Downloads off the UI thread, then installs on it: the replaced mod's onDisable/onEnable may touch views. */
     private void installFromRelease(WaUpdater.Release r, WaUpdater.ModRelease m) {
-        background(() -> {
-            File f = WaUpdater.downloadMod(host, r, m);
+        toast("Baixando " + m.name + "...");
+        new Thread(() -> {
             try {
-                WaModLoader.Item item = WaModLoader.get().install(Uri.fromFile(f));
-                return item.manifest.name + " " + item.manifest.version + " instalado";
-            } finally {
-                f.delete();
+                File f = WaUpdater.downloadMod(host, r, m);
+                act.runOnUiThread(() -> {
+                    try {
+                        WaModLoader.Item item = WaModLoader.get().install(Uri.fromFile(f));
+                        toast(item.manifest.name + " " + item.manifest.version + " instalado em " + item.dir.getParent());
+                    } catch (Throwable t) {
+                        toast("Falha ao instalar " + m.name + ": " + t.getMessage());
+                    } finally {
+                        //noinspection ResultOfMethodCallIgnored
+                        f.delete();
+                        refresh();
+                    }
+                });
+            } catch (Throwable t) {
+                act.runOnUiThread(() -> toast("Falha ao baixar " + m.name + ": " + t.getMessage()));
             }
-        });
+        }, "wa-mod-download").start();
     }
 
     private void diag(LinearLayout col) {

@@ -76,9 +76,89 @@ public final class WaModLoader {
 
     private WaModLoader() {}
 
+    /** The storage root the live mods were loaded from. */
+    private File root;
+
+    /** True when all-files access arrived after boot, so the mods still run from the private fallback. */
+    public synchronized boolean needsRelocation() {
+        return host != null && root != null && !root.equals(WaStorage.root(host));
+    }
+
+    /**
+     * Moves the private fallback folder into /sdcard/WaHarness/<account> and reloads the mods from there.
+     * Nothing already in the public folder is overwritten; conflicting files stay in the old folder.
+     */
+    public synchronized String relocate() throws Exception {
+        if (!needsRelocation()) return "Pasta relida";
+        File from = root;
+        File to = WaStorage.root(host);
+        List<String> wasLive = new java.util.ArrayList<>(live.keySet());
+        for (String id : wasLive) disableInternal(id);
+        int kept = merge(from, to);
+        root = to;
+        installBundled(host);
+        for (Item item : scanMods()) {
+            if (item.enabled) {
+                try {
+                    enableInternal(item);
+                } catch (Throwable t) {
+                    Log.w(TAG, "[ModLoader] enable " + item.manifest.id, t);
+                }
+            }
+        }
+        notifyPackHandlers();
+        onResourcesChanged();
+        return kept == 0 ? "Mods movidos para " + to.getAbsolutePath()
+                : "Mods movidos; " + kept + " arquivo(s) já existiam e ficaram em " + from.getAbsolutePath();
+    }
+
+    private static boolean sameContent(File a, File b) throws java.io.IOException {
+        return a.length() == b.length() && java.util.Arrays.equals(
+                java.nio.file.Files.readAllBytes(a.toPath()), java.nio.file.Files.readAllBytes(b.toPath()));
+    }
+
+    /** Moves src's children into dst without overwriting; identical duplicates go, differing files stay in src. */
+    private static int merge(File src, File dst) throws java.io.IOException {
+        File[] kids = src.listFiles();
+        if (kids == null) return 0;
+        //noinspection ResultOfMethodCallIgnored
+        dst.mkdirs();
+        int kept = 0;
+        for (File k : kids) {
+            File target = new File(dst, k.getName());
+            if (!target.exists()) {
+                if (!k.renameTo(target)) {
+                    if (k.isDirectory()) ModZip.copyRecursive(k, target);
+                    else java.nio.file.Files.copy(k.toPath(), target.toPath());
+                    ModZip.deleteRecursive(k);
+                }
+            } else if (k.isDirectory() && target.isDirectory()) {
+                kept += merge(k, target);
+            } else if (k.isFile() && target.isFile() && sameContent(k, target)) {
+                //noinspection ResultOfMethodCallIgnored
+                k.delete();
+            } else {
+                kept++;
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        src.delete();
+        return kept;
+    }
+
     /** Called once on the background init thread. */
     public synchronized void init(Context hostContext) {
         this.host = hostContext;
+        this.root = WaStorage.root(hostContext);
+        File priv = WaStorage.privateRoot(hostContext);
+        if (!priv.equals(root) && priv.isDirectory()) {
+            try {
+                int kept = merge(priv, root);
+                Log.i(TAG, "[ModLoader] private folder moved to " + root + ", kept " + kept);
+            } catch (Throwable t) {
+                Log.w(TAG, "[ModLoader] move private folder", t);
+            }
+        }
         this.stateFile = new File(WaRuntime.get().getSandboxRoot(), "mods_state.json");
         try {
             WaMigration.runOnce(hostContext);
@@ -245,6 +325,8 @@ public final class WaModLoader {
     // --- install / export / remove ---
 
     public synchronized Item install(Uri uri) throws Exception {
+        // Granted all-files access since boot: move to the public folder first, so the new mod lands with the rest.
+        if (needsRelocation()) relocate();
         File staging = new File(WaStorage.root(host), ".import_" + System.currentTimeMillis());
         try {
             ModZip.unzip(host, uri, staging);

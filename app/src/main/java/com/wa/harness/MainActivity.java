@@ -47,7 +47,37 @@ public final class MainActivity extends Activity {
         }
 
         setContentView(buildSplashUi());
+        if (askFilesAccess()) return;
         triggerTf2Direct();
+    }
+
+    private static final int REQUEST_FILES_ACCESS = 41;
+
+    /**
+     * First launch only: sends the user to the all-files access screen, so mods, packs and exports live in
+     * /sdcard/WaHarness/<account>; the boot continues when the user comes back, granted or not.
+     */
+    private boolean askFilesAccess() {
+        if (com.wa.harness.mods.WaStorage.hasAllFilesAccess()) return false;
+        android.content.SharedPreferences prefs = getSharedPreferences("wa_harness_boot", MODE_PRIVATE);
+        if (prefs.getBoolean("files_access_asked", false)) return false;
+        prefs.edit().putBoolean("files_access_asked", true).apply();
+        try {
+            // For a result, so the settings screen opens in this task and "back" returns here.
+            startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    android.net.Uri.parse("package:" + com.wa.harness.mods.WaStorage.realPackage(this))), REQUEST_FILES_ACCESS);
+        } catch (Throwable t) {
+            return false;
+        }
+        statusLabel.setText("Permita o acesso a todos os arquivos para usar a pasta /sdcard/WaHarness");
+        Toast.makeText(this, "Ative o acesso a todos os arquivos e volte", Toast.LENGTH_LONG).show();
+        return true;
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_FILES_ACCESS) triggerTf2Direct();
     }
 
     private View buildSplashUi() {

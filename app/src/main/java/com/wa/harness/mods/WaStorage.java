@@ -41,16 +41,20 @@ public final class WaStorage {
         return context.getOpPackageName();
     }
 
-    private static volatile Boolean sPublicWritable;
+    private static volatile boolean sPublicWritable;
+    private static volatile long sProbedAt;
 
     /**
      * Whether {@code /sdcard/WaHarness} is actually writable from here. The harness runs inside
      * WhatsApp's process, so {@code Environment.isExternalStorageManager()} reflects com.whatsapp, not
-     * the real com.wa.harness package, so a real write is probed instead and the result cached.
+     * the real com.wa.harness package, so a real write is probed instead. A yes is kept; a no is probed
+     * again after a moment, since the user can grant access while the harness runs.
      */
     public static boolean hasAllFilesAccess() {
-        Boolean cached = sPublicWritable;
-        if (cached != null) return cached;
+        if (sPublicWritable) return true;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (sProbedAt != 0 && now - sProbedAt < 2000) return false;
+        sProbedAt = now;
         boolean ok = false;
         try {
             File base = publicBase();
@@ -82,10 +86,15 @@ public final class WaStorage {
                 return pub;
             }
         }
-        File priv = new File(context.getExternalFilesDir(null), folder);
+        File priv = privateRoot(context);
         //noinspection ResultOfMethodCallIgnored
         priv.mkdirs();
         return priv;
+    }
+
+    /** The private fallback used without all-files access: Android/data/<pkg>/files/<folder>. */
+    public static File privateRoot(Context context) {
+        return new File(context.getExternalFilesDir(null), accountFolder(context));
     }
 
     public static File modsDir(Context context) {
