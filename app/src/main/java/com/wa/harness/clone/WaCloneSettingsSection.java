@@ -29,6 +29,7 @@ public final class WaCloneSettingsSection {
     private static final String TAG = "WaClone";
     private static final String ACTION_INSTALL_STATUS = "com.wa.harness.clone.INSTALL_STATUS";
     private static final String EXTRA_APK = "apk";
+    public static final int KEEP = -1;
     private static boolean receiverRegistered;
     private static final ArrayDeque<Runnable> queue = new ArrayDeque<>();
     private static boolean busy;
@@ -51,23 +52,26 @@ public final class WaCloneSettingsSection {
         return false;
     }
 
-    /** Builds a new copy with the given name and icon and hands it to the system installer. */
-    public static void create(Activity activity, String name, int icon, Consumer<String> status) {
+    /** Builds a new copy with the given name and icon (customIcon: the PNG when icon is CUSTOM). */
+    public static void create(Activity activity, String name, int icon, byte[] customIcon, Consumer<String> status) {
         if (!canInstall(activity, status, "Criar cópia")) return;
         Context app = appContext(activity);
         int n = WaApkCloner.nextCloneNumber(app);
         enqueue(activity, app, new WaCloneInfo(n, name, icon, System.currentTimeMillis(), selfVersion(app)),
-                status, "Confirme a instalação.");
+                customIcon, status, "Confirme a instalação.");
     }
 
-    /** Rebuilds copy N from the running harness; null name or icon 0 keeps the current one. */
-    public static void rebuild(Activity activity, int n, String name, int icon, Consumer<String> status) {
+    /** Rebuilds copy N from the running harness; null name or icon KEEP keeps the current one. */
+    public static void rebuild(Activity activity, int n, String name, int icon, byte[] customIcon, Consumer<String> status) {
         if (!canInstall(activity, status, "Atualizar")) return;
         Context app = appContext(activity);
         WaCloneInfo old = WaCloneInfo.of(app, n);
-        WaCloneInfo info = new WaCloneInfo(n, name != null ? name : old.name, icon > 0 ? icon : old.icon,
+        int newIcon = icon != KEEP ? icon : old.icon;
+        byte[] png = icon != KEEP ? customIcon : WaCloneInfo.customIcon(app, n);
+        if (newIcon == WaIcons.CUSTOM && png == null) newIcon = WaIcons.DEFAULT;
+        WaCloneInfo info = new WaCloneInfo(n, name != null ? name : old.name, newIcon,
                 old.created > 0 ? old.created : System.currentTimeMillis(), selfVersion(app));
-        enqueue(activity, app, info, status, "Confirme a atualização.");
+        enqueue(activity, app, info, png, status, "Confirme a atualização.");
     }
 
     /** Rebuilds every installed copy, one at a time; each keeps its package, data, name and icon. */
@@ -81,7 +85,7 @@ public final class WaCloneSettingsSection {
         Context app = appContext(activity);
         int skipped = 0;
         for (int n : copies) {
-            if (WaApkCloner.signedHere(app, n)) rebuild(activity, n, null, 0, status);
+            if (WaApkCloner.signedHere(app, n)) rebuild(activity, n, null, KEEP, null, status);
             else skipped++;
         }
         if (skipped > 0 && skipped == copies.size()) {
@@ -121,13 +125,13 @@ public final class WaCloneSettingsSection {
         return self != null ? self.versionName : "";
     }
 
-    private static void enqueue(Activity activity, Context app, WaCloneInfo info, Consumer<String> status, String done) {
+    private static void enqueue(Activity activity, Context app, WaCloneInfo info, byte[] customIcon, Consumer<String> status, String done) {
         synchronized (queue) {
             queue.add(() -> {
                 activity.runOnUiThread(() -> status.accept("Gerando " + info.name + "..."));
                 File apk = new File(app.getCacheDir(), "clone-" + info.number + ".apk");
                 try {
-                    WaApkCloner.build(app, info, apk);
+                    WaApkCloner.build(app, info, customIcon, apk);
                     install(app, WaApkCloner.packageFor(info.number), apk);
                     activity.runOnUiThread(() -> status.accept(info.name + " gerado. " + done));
                 } catch (Throwable t) {

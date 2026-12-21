@@ -238,7 +238,7 @@ public final class WaSettingsScreens {
         if (isMain()) {
             int icon = WaIcons.current(host, WaStorage.realPackage(host));
             ui.row("palette", "Ícone do app").picture(ui.drawable(WaIcons.drawableName(icon)))
-                    .chevron().onClick(() -> pickIcon(icon, chosen -> run(() -> {
+                    .chevron().onClick(() -> pickIcon(icon, false, (chosen, png) -> run(() -> {
                         WaIcons.apply(host, WaStorage.realPackage(host), chosen);
                         refresh();
                     }))).addTo(col);
@@ -403,9 +403,11 @@ public final class WaSettingsScreens {
             col.addView(ui.note("As cópias são criadas e atualizadas pelo harness principal."));
             return;
         }
+        watchCopies(col);
         ui.row("add", "Criar cópia").onClick(() -> askName("Nome da cópia",
                 WaApkCloner.labelFor(WaApkCloner.nextCloneNumber(host)), name ->
-                        pickIcon(WaIcons.DEFAULT, icon -> WaCloneSettingsSection.create(act, name, icon, show(status)))))
+                        pickIcon(WaIcons.DEFAULT, true, (icon, png) ->
+                                WaCloneSettingsSection.create(act, name, icon, png, show(status)))))
                 .addTo(col);
         List<Integer> copies = WaCloneSettingsSection.installed(host);
         if (!copies.isEmpty()) {
@@ -413,27 +415,82 @@ public final class WaSettingsScreens {
             col.addView(ui.scope("Instaladas"));
             for (int n : copies) {
                 WaCloneInfo info = WaCloneInfo.of(host, n);
-                ui.row("copy", info.name).picture(ui.drawable(WaIcons.drawableName(info.icon)))
+                ui.row("copy", info.name).picture(cloneIcon(n, info.icon))
                         .value(cloneState(n)).chevron().onClick(() -> go(CLONE + n)).addTo(col);
             }
             ui.row("refresh", "Atualizar cópias").onClick(() -> WaCloneSettingsSection.updateAll(act, show(status))).addTo(col);
         }
         col.addView(status);
-        if (!WaStorage.hasAllFilesAccess()) {
-            col.addView(ui.note("Sem acesso a todos os arquivos, o harness não lê o estado das cópias."));
-            ui.row("folder", "Permitir acesso aos arquivos").onClick(this::requestAllFilesAccess).addTo(col);
-        }
     }
 
+    /** Old key or outdated first; otherwise the connected number, so the list says which copy is which. */
     private String cloneState(int n) {
         if (!WaApkCloner.signedHere(host, n)) return "Chave antiga";
         if (WaCloneSettingsSection.outdated(host, n)) return "Desatualizada";
         WaStatus st = WaStatus.read(n);
         if (st == null) return "Nunca aberta";
-        return st.registered ? "Atualizada" : "Não registrada";
+        if (!st.registered) return "Não registrada";
+        return st.number.isEmpty() ? "Registrada" : st.number;
+    }
+
+    private android.graphics.drawable.Drawable cloneIcon(int n, int icon) {
+        if (icon == WaIcons.CUSTOM) {
+            byte[] png = WaCloneInfo.customIcon(host, n);
+            if (png != null) return new android.graphics.drawable.BitmapDrawable(act.getResources(),
+                    android.graphics.BitmapFactory.decodeByteArray(png, 0, png.length));
+            icon = WaIcons.DEFAULT;
+        }
+        return ui.drawable(WaIcons.drawableName(icon));
+    }
+
+    /** Redraws this screen while it is shown when a copy pushes its status or is installed, updated or removed. */
+    private void watchCopies(View view) {
+        Context app = com.wa.harness.HostApplication.getInstance();
+        android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        Runnable redraw = () -> {
+            if (view.isAttachedToWindow()) refresh();
+        };
+        Runnable later = () -> {
+            main.removeCallbacks(redraw);
+            main.postDelayed(redraw, 400);
+        };
+        android.database.ContentObserver observer = new android.database.ContentObserver(main) {
+            @Override
+            public void onChange(boolean selfChange) {
+                later.run();
+            }
+        };
+        android.content.BroadcastReceiver packages = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                Uri data = i.getData();
+                if (data != null && data.getSchemeSpecificPart().startsWith(WaApkCloner.BASE_PACKAGE + ".c")) later.run();
+            }
+        };
+        view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                app.getContentResolver().registerContentObserver(com.wa.harness.clone.WaStatusProvider.root(), true, observer);
+                android.content.IntentFilter f = new android.content.IntentFilter();
+                f.addAction(Intent.ACTION_PACKAGE_ADDED);
+                f.addAction(Intent.ACTION_PACKAGE_REMOVED);
+                f.addAction(Intent.ACTION_PACKAGE_REPLACED);
+                f.addAction(Intent.ACTION_PACKAGE_CHANGED);
+                f.addDataScheme("package");
+                app.registerReceiver(packages, f, Context.RECEIVER_EXPORTED);
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                main.removeCallbacks(redraw);
+                app.getContentResolver().unregisterContentObserver(observer);
+                app.unregisterReceiver(packages);
+            }
+        });
     }
 
     private void clone(LinearLayout col, int n) {
+        watchCopies(col);
         String pkgName = WaApkCloner.packageFor(n);
         android.content.pm.PackageInfo pi = WaCloneSettingsSection.packageInfo(host, pkgName);
         File folder = new File(android.os.Environment.getExternalStorageDirectory(), "WaHarness/WaHarness" + n);
@@ -456,20 +513,30 @@ public final class WaSettingsScreens {
         boolean ours = WaApkCloner.signedHere(host, n);
         if (!ours) {
             col.addView(ui.note("Esta cópia foi assinada por uma instalação anterior do harness principal. O Android "
-                    + "não aceita atualizá-la, renomeá-la nem trocar o ícone. Ela continua funcionando; para voltar a "
-                    + "atualizar, desinstale e crie de novo (o número precisa ser registrado outra vez)."));
+                    + "não aceita atualizá-la, renomeá-la nem trocar o ícone, e ela não envia o próprio estado ao "
+                    + "principal. Ela continua funcionando; para voltar a gerenciar, desinstale e crie de novo (o "
+                    + "número precisa ser registrado outra vez)."));
         }
+        col.addView(ui.scope("Conta"));
+        if (st == null) {
+            ui.row("qr", "Número").value("Abra a cópia uma vez").addTo(col);
+        } else {
+            WaSettingsUi.Row number = ui.row("qr", "Número").state(st.registered).value(st.registered
+                    ? (st.number.isEmpty() ? "Registrada" : st.number) : "Não registrada");
+            if (!st.number.isEmpty()) number.onClick(() -> copy("wa_clone_number", st.number));
+            number.addTo(col);
+            if (!st.name.isEmpty()) ui.row("font", "Nome do perfil").value(st.name).addTo(col);
+            if (st.registeredAt > 0) ui.row("ok", "Registrada em").value(fmt.format(new java.util.Date(st.registeredAt))).addTo(col);
+            ui.row("play", "Última abertura").value(fmt.format(new java.util.Date(st.lastOpened))).addTo(col);
+        }
+
+        col.addView(ui.divider());
         col.addView(ui.scope("Informações"));
         ui.row("code", "Pacote").value(pkgName).addTo(col);
         ui.row("info", "Versão").value(pi.versionName).state(!WaCloneSettingsSection.outdated(host, n)).addTo(col);
+        if (st != null && !st.whatsappVersion.isEmpty()) ui.row("info", "WhatsApp").value(st.whatsappVersion).addTo(col);
         if (info.created > 0) ui.row("info", "Criada em").value(fmt.format(new java.util.Date(info.created))).addTo(col);
         ui.row("refresh", "Atualizada em").value(fmt.format(new java.util.Date(pi.lastUpdateTime))).addTo(col);
-        ui.row("play", "Última abertura").value(st != null ? fmt.format(new java.util.Date(st.lastOpened)) : "Nunca aberta").addTo(col);
-        if (st != null) {
-            ui.row("info", "WhatsApp").value(st.whatsappVersion).addTo(col);
-            ui.row("qr", "Número").state(st.registered).value(st.registered
-                    ? (st.number.isEmpty() ? "Registrada" : st.number) : "Não registrada").addTo(col);
-        }
 
         col.addView(ui.divider());
         col.addView(ui.scope("Ações"));
@@ -479,11 +546,13 @@ public final class WaSettingsScreens {
             else toast("A cópia não tem tela inicial");
         }).addTo(col);
         if (ours) {
-            ui.row("download", "Atualizar").onClick(() -> WaCloneSettingsSection.rebuild(act, n, null, 0, show(status))).addTo(col);
+            ui.row("download", "Atualizar").onClick(() -> WaCloneSettingsSection.rebuild(act, n, null,
+                    WaCloneSettingsSection.KEEP, null, show(status))).addTo(col);
             ui.row("font", "Renomear").value(info.name).onClick(() -> askName("Nome da cópia", info.name,
-                    name -> WaCloneSettingsSection.rebuild(act, n, name, 0, show(status)))).addTo(col);
-            ui.row("palette", "Trocar ícone").picture(ui.drawable(WaIcons.drawableName(info.icon))).onClick(() ->
-                    pickIcon(info.icon, icon -> WaCloneSettingsSection.rebuild(act, n, null, icon, show(status)))).addTo(col);
+                    name -> WaCloneSettingsSection.rebuild(act, n, name, WaCloneSettingsSection.KEEP, null, show(status)))).addTo(col);
+            ui.row("palette", "Trocar ícone").picture(cloneIcon(n, info.icon)).onClick(() ->
+                    pickIcon(info.icon, true, (icon, png) -> WaCloneSettingsSection.rebuild(act, n, null, icon, png, show(status))))
+                    .addTo(col);
         }
         ui.row("info", "Informações do app").onClick(() -> act.startActivity(new Intent(
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkgName)))).addTo(col);
@@ -537,17 +606,34 @@ public final class WaSettingsScreens {
                 .show();
     }
 
-    /** Grid of the 25 launcher presets; the current one is outlined. */
-    private void pickIcon(int current, java.util.function.IntConsumer onIcon) {
+    /**
+     * Grid of the 25 launcher presets, the current one outlined. With {@code gallery}, the first cell picks a
+     * picture (icon CUSTOM, with its PNG); only copies take one, since it is baked into their APK.
+     */
+    private void pickIcon(int current, boolean gallery, java.util.function.BiConsumer<Integer, byte[]> onIcon) {
         android.widget.GridLayout grid = new android.widget.GridLayout(act);
         grid.setColumnCount(5);
         grid.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8));
         AlertDialog[] dialog = new AlertDialog[1];
         int size = ui.dp(52);
-        for (int i = 1; i <= WaIcons.COUNT; i++) {
+        for (int i = gallery ? WaIcons.CUSTOM : 1; i <= WaIcons.COUNT; i++) {
             int icon = i;
             android.widget.ImageView iv = new android.widget.ImageView(act);
-            iv.setImageDrawable(ui.drawable(WaIcons.drawableName(i)));
+            if (i == WaIcons.CUSTOM) {
+                android.graphics.drawable.Drawable d = ui.icon("wallpaper");
+                d.setTint(0xFF21C063);
+                iv.setImageDrawable(d);
+                iv.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+                iv.setPadding(ui.dp(13), ui.dp(13), ui.dp(13), ui.dp(13));
+                android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+                bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                bg.setColor(0x2221C063);
+                iv.setBackground(bg);
+                iv.setContentDescription("Escolher da galeria");
+            } else {
+                iv.setImageDrawable(ui.drawable(WaIcons.drawableName(i)));
+                iv.setContentDescription("Ícone " + i);
+            }
             iv.setClipToOutline(true);
             iv.setOutlineProvider(new android.view.ViewOutlineProvider() {
                 @Override
@@ -555,7 +641,6 @@ public final class WaSettingsScreens {
                     o.setOval(0, 0, v.getWidth(), v.getHeight());
                 }
             });
-            iv.setContentDescription("Ícone " + i);
             if (i == current) {
                 android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
                 ring.setShape(android.graphics.drawable.GradientDrawable.OVAL);
@@ -564,7 +649,8 @@ public final class WaSettingsScreens {
             }
             iv.setOnClickListener(v -> {
                 dialog[0].dismiss();
-                onIcon.accept(icon);
+                if (icon == WaIcons.CUSTOM) pickPicture(png -> onIcon.accept(WaIcons.CUSTOM, png));
+                else onIcon.accept(icon, null);
             });
             android.widget.GridLayout.LayoutParams lp = new android.widget.GridLayout.LayoutParams();
             lp.width = size;
@@ -573,8 +659,8 @@ public final class WaSettingsScreens {
             grid.addView(iv, lp);
         }
         android.widget.FrameLayout center = new android.widget.FrameLayout(act);
-        center.addView(grid, new android.widget.FrameLayout.LayoutParams(
-                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER_HORIZONTAL));
+        center.addView(grid, new android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER_HORIZONTAL));
         ScrollView scroll = new ScrollView(act);
         scroll.addView(center);
         dialog[0] = new AlertDialog.Builder(act)
@@ -582,6 +668,21 @@ public final class WaSettingsScreens {
                 .setView(scroll)
                 .setNegativeButton("Cancelar", null)
                 .show();
+    }
+
+    /** Opens the system photo picker and hands back the picture as a square icon PNG. */
+    private void pickPicture(java.util.function.Consumer<byte[]> onPng) {
+        String token = WaPickerActivity.register(uri -> new Thread(() -> {
+            try {
+                byte[] png = WaIcons.fromImage(com.wa.harness.HostApplication.getInstance(), uri);
+                act.runOnUiThread(() -> onPng.accept(png));
+            } catch (Throwable t) {
+                act.runOnUiThread(() -> toast("Não foi possível usar a imagem: " + t.getMessage()));
+            }
+        }, "wa-icon-image").start());
+        act.startActivity(new Intent(host, WaPickerActivity.class)
+                .putExtra(WaPickerActivity.EXTRA_TOKEN, token)
+                .putExtra(WaPickerActivity.EXTRA_MIME, "image/*"));
     }
 
     /** Mods published with the latest release; installs and updates are checked by sha256. */

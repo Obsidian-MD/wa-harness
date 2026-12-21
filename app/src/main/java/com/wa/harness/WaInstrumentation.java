@@ -237,6 +237,7 @@ public final class WaInstrumentation extends Instrumentation {
     public void callActivityOnResume(Activity activity) {
         WaRuntime.get().setCurrentActivity(activity);
         String name = activity.getClass().getName();
+        com.wa.harness.clone.WaStatus.onResumed();
         long t0 = shouldLogPerf(name) ? SystemClock.elapsedRealtime() : 0L;
         base.callActivityOnResume(activity);
         if (t0 != 0L) {

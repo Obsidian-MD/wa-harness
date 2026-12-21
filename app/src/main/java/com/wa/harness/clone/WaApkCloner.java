@@ -64,9 +64,10 @@ public final class WaApkCloner {
 
     /**
      * Writes the signed clone APK to {@code out} and checks that Android reads it as the new package.
-     * The copy carries assets/clone.json with its name and icon; it applies the icon itself at boot.
+     * The copy carries assets/clone.json with its name and icon. The chosen picture replaces the bytes of the
+     * Icon01 foreground, the alias enabled by default, so the installer and launcher show it from the start.
      */
-    public static void build(Context context, WaCloneInfo info, File out) throws Exception {
+    public static void build(Context context, WaCloneInfo info, byte[] customIcon, File out) throws Exception {
         int n = info.number;
         // The harness context reports WhatsApp's package and APKs; getOpPackageName() stays the real one.
         String selfPackage = context.getOpPackageName();
@@ -78,18 +79,29 @@ public final class WaApkCloner {
         String newLabel = info.name;
         CharSequence label = self.nonLocalizedLabel != null ? self.nonLocalizedLabel : BASE_LABEL;
 
+        android.content.res.Resources res = com.wa.harness.settings.WaSettingsUi.ownResources(context);
+        String iconPath = resourcePath(res, WaIcons.DEFAULT);
+        if (info.icon == WaIcons.CUSTOM && customIcon == null) throw new IOException("imagem do ícone ausente");
+
         File unsigned = new File(out.getParentFile(), out.getName() + ".unsigned");
         try (ZipFile src = new ZipFile(self.sourceDir);
              ZipOutputStream dst = new ZipOutputStream(new FileOutputStream(unsigned))) {
+            byte[] icon = customIcon;
+            if (info.icon != WaIcons.CUSTOM) {
+                ZipEntry preset = src.getEntry(resourcePath(res, info.icon));
+                if (preset == null) throw new IOException("ícone " + info.icon + " não encontrado no APK");
+                icon = read(src.getInputStream(preset));
+            }
             Enumeration<? extends ZipEntry> entries = src.entries();
             while (entries.hasMoreElements()) {
                 ZipEntry entry = entries.nextElement();
                 String name = entry.getName();
-                if (name.startsWith("META-INF/") || name.equals(WaCloneInfo.ASSET)) continue;
-                byte[] data = read(src.getInputStream(entry));
+                if (name.startsWith("META-INF/") || name.equals(WaCloneInfo.ASSET) || name.equals(WaCloneInfo.ICON_ASSET)) continue;
+                byte[] data = name.equals(iconPath) ? icon : read(src.getInputStream(entry));
                 if (name.equals(MANIFEST)) {
                     data = WaAxmlStrings.replace(data, Map.of(
                             selfPackage, newPackage,
+                            selfPackage + ".status", newPackage + ".status",
                             label.toString(), newLabel));
                 }
                 ZipEntry copy = new ZipEntry(name);
@@ -108,6 +120,11 @@ public final class WaApkCloner {
             dst.putNextEntry(new ZipEntry(WaCloneInfo.ASSET));
             dst.write(info.toJson());
             dst.closeEntry();
+            if (info.icon == WaIcons.CUSTOM) {
+                dst.putNextEntry(new ZipEntry(WaCloneInfo.ICON_ASSET));
+                dst.write(customIcon);
+                dst.closeEntry();
+            }
         }
 
         KeyStore.PrivateKeyEntry key = signingKey();
@@ -155,6 +172,13 @@ public final class WaApkCloner {
         } catch (Exception e) {
             return true;
         }
+    }
+
+    /** Path inside the APK of preset {@code icon}'s picture (res/drawable-nodpi*.../neon_NN.png). */
+    private static String resourcePath(android.content.res.Resources res, int icon) throws Exception {
+        android.util.TypedValue v = new android.util.TypedValue();
+        res.getValue(com.wa.harness.R.drawable.class.getField(WaIcons.drawableName(icon)).getInt(null), v, true);
+        return v.string.toString();
     }
 
     private static byte[] read(InputStream in) throws IOException {

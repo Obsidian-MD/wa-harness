@@ -13,6 +13,8 @@ import java.util.zip.ZipFile;
 /** assets/clone.json, written by the cloner into each copy: number, name, icon, creation time, source version. */
 public final class WaCloneInfo {
     public static final String ASSET = "assets/clone.json";
+    /** The gallery picture of a copy with icon CUSTOM, kept so a rebuild can carry it over. */
+    public static final String ICON_ASSET = "assets/clone_icon.png";
 
     public final int number;
     public final String name;
@@ -43,6 +45,19 @@ public final class WaCloneInfo {
         int n = o.optInt("number", fallbackNumber);
         return new WaCloneInfo(n, o.optString("name", WaApkCloner.labelFor(n)),
                 o.optInt("icon", WaIcons.DEFAULT), o.optLong("created", 0), o.optString("sourceVersion", ""));
+    }
+
+    /** The gallery picture of installed copy N, or null. */
+    public static byte[] customIcon(Context context, int n) {
+        try (ZipFile zip = new ZipFile(new File(context.getPackageManager().getApplicationInfo(WaApkCloner.packageFor(n), 0).sourceDir))) {
+            ZipEntry e = zip.getEntry(ICON_ASSET);
+            if (e == null) return null;
+            try (InputStream in = zip.getInputStream(e)) {
+                return in.readAllBytes();
+            }
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** Reads clone.json from an installed APK (APKs under /data/app are world-readable); null for old copies. */

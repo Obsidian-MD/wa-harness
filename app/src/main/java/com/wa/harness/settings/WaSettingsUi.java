@@ -121,20 +121,25 @@ public final class WaSettingsUi {
         return drawable("ic_hs_" + name);
     }
 
+    /** The harness's own Resources, whose ids match com.wa.harness.R. */
+    public static synchronized Resources ownResources(Context ctx) throws Exception {
+        if (ownRes == null) {
+            Context host = WaRuntime.get().getHostContext();
+            if (host == null) host = ctx;
+            AssetManager am = AssetManager.class.getDeclaredConstructor().newInstance();
+            Method add = AssetManager.class.getDeclaredMethod("addAssetPath", String.class);
+            add.setAccessible(true);
+            add.invoke(am, host.getPackageCodePath());
+            Resources base = ctx.getResources();
+            ownRes = new Resources(am, base.getDisplayMetrics(), base.getConfiguration());
+        }
+        return ownRes;
+    }
+
     public Drawable drawable(String resName) {
         try {
-            if (ownRes == null) {
-                Context host = WaRuntime.get().getHostContext();
-                if (host == null) host = ctx;
-                AssetManager am = AssetManager.class.getDeclaredConstructor().newInstance();
-                Method add = AssetManager.class.getDeclaredMethod("addAssetPath", String.class);
-                add.setAccessible(true);
-                add.invoke(am, host.getPackageCodePath());
-                Resources base = ctx.getResources();
-                ownRes = new Resources(am, base.getDisplayMetrics(), base.getConfiguration());
-            }
             int id = com.wa.harness.R.drawable.class.getField(resName).getInt(null);
-            return ownRes.getDrawable(id, null).mutate();
+            return ownResources(ctx).getDrawable(id, null).mutate();
         } catch (Exception e) {
             android.util.Log.w("WaSettingsUi", "drawable " + resName, e);
             return new ColorDrawable(Color.TRANSPARENT);

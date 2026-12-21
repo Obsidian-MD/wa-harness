@@ -32,9 +32,10 @@ public final class WaPickerActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (savedInstanceState != null) return;
-        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType(getIntent().getStringExtra(EXTRA_MIME));
+        String mime = getIntent().getStringExtra(EXTRA_MIME);
+        Intent pick = mime != null && mime.startsWith("image/") && android.os.Build.VERSION.SDK_INT >= 33
+                ? new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES)
+                : new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime);
         try {
             startActivityForResult(pick, REQUEST);
         } catch (Throwable t) {

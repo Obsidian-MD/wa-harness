@@ -399,6 +399,12 @@
             android:stopWithTask="false"
             android:foregroundServiceType="remoteMessaging" />
 
+        <!-- Copies push their status here; the provider checks the caller's package -->
+        <provider
+            android:name=".clone.WaStatusProvider"
+            android:authorities="${applicationId}.status"
+            android:exported="true" />
+
         <receiver
             android:name=".WaBootReceiver"
             android:exported="true">
