@@ -1,0 +1,85 @@
+name: NEXORA MOD - Android Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar código oficial v0.2.1
+        uses: actions/checkout@v4
+        with:
+          repository: Irithell/wa-harness
+          ref: v0.2.1
+          fetch-depth: 0
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configurar Android SDK
+        run: |
+          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> $GITHUB_ENV
+          echo "/usr/local/lib/android/sdk/platform-tools" >> $GITHUB_PATH
+          echo "/usr/local/lib/android/sdk/cmdline-tools/latest/bin" >> $GITHUB_PATH
+
+      - name: Instalar NDK e CMake
+        run: |
+          sdkmanager --licenses
+          sdkmanager "platforms;android-35" \
+                     "build-tools;35.0.0" \
+                     "ndk;29.0.14206865" \
+                     "cmake;3.22.1"
+
+      - name: Preparar assinatura NEXORA
+        env:
+          KEYSTORE_BASE64: ${{ secrets.WA_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.WA_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.WA_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.WA_KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64"
+          test -n "$KEYSTORE_PASSWORD"
+          test -n "$KEY_ALIAS"
+          test -n "$KEY_PASSWORD"
+
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/nexora-release.p12"
+
+          echo "WA_KEYSTORE=$RUNNER_TEMP/nexora-release.p12" >> $GITHUB_ENV
+          echo "WA_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> $GITHUB_ENV
+          echo "WA_KEY_ALIAS=$KEY_ALIAS" >> $GITHUB_ENV
+          echo "WA_KEY_PASSWORD=$KEY_PASSWORD" >> $GITHUB_ENV
+
+      - name: Compilar APK Release e mods
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon \
+            :app:assembleRelease \
+            :mods:theme:packageWamod \
+            :mods:inspector:packageWamod \
+            :mods:capture:packageWamod
+
+      - name: Verificar APK
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | head -n 3
+
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
+
+      - name: Disponibilizar APK Release
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXORA-MOD-Release-v0.2.1
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
